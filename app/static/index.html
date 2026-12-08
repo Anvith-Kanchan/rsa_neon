@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ACKO Roadside Assist — Request &amp; Dispatch Console</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">RA</span>
+        <div>
+          <h1 class="brand-title">ACKO Roadside Assist</h1>
+          <p class="brand-subtitle">Reliable Breakdown Intake &amp; Operations Dispatch</p>
+        </div>
+      </div>
+
+      <nav class="workspace-tabs" role="tablist" aria-label="Workspace Switcher">
+        <button
+          type="button"
+          class="tab-btn active"
+          role="tab"
+          aria-selected="true"
+          data-tab="customer"
+          id="tab-customer"
+        >
+          Customer Portal
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          role="tab"
+          aria-selected="false"
+          data-tab="dispatcher"
+          id="tab-dispatcher"
+        >
+          Dispatcher Console
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <span id="health-pill" class="health-pill" title="Backend &amp; SQLite status">Checking...</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-demo">Reset Demo Data</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+    <!-- ==================== CUSTOMER WORKSPACE ==================== -->
+    <section id="view-customer" class="workspace active" role="tabpanel" aria-labelledby="tab-customer">
+      <div class="grid-two">
+        <!-- Left: Breakdown Request Form -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Request Roadside Assistance</h2>
+              <p class="muted">Policy eligibility is verified automatically before accepting your request.</p>
+            </div>
+          </div>
+
+          <div class="quick-fill-bar">
+            <span class="quick-label">Seed Policies:</span>
+            <button type="button" class="chip chip-ok" data-fill-policy="RSA-101">RSA-101 (Active + RSA)</button>
+            <button type="button" class="chip chip-warn" data-fill-policy="BASIC-202">BASIC-202 (No RSA)</button>
+            <button type="button" class="chip chip-err" data-fill-policy="EXPIRED-303">EXPIRED-303 (Expired)</button>
+          </div>
+
+          <form id="customer-request-form" class="form-grid" novalidate>
+            <div class="field">
+              <label for="input-policy-id">Policy ID <span class="req">*</span></label>
+              <input id="input-policy-id" name="policy_id" type="text" value="RSA-101" placeholder="e.g. RSA-101" required />
+            </div>
+
+            <div class="field">
+              <label for="input-vehicle">Vehicle Registration <span class="req">*</span></label>
+              <input id="input-vehicle" name="vehicle_registration" type="text" value="KA-01-AB-1234" placeholder="e.g. KA-01-AB-1234" required />
+            </div>
+
+            <div class="field">
+              <label for="input-contact-name">Contact Name <span class="req">*</span></label>
+              <input id="input-contact-name" name="contact_name" type="text" value="Aarav Sharma" placeholder="Full name" required />
+            </div>
+
+            <div class="field">
+              <label for="input-contact-phone">Contact Phone <span class="req">*</span></label>
+              <input id="input-contact-phone" name="contact_phone" type="tel" value="+91-9876543210" placeholder="+91-9876543210" required />
+            </div>
+
+            <div class="field">
+              <label for="input-issue-type">Issue Type <span class="req">*</span></label>
+              <select id="input-issue-type" name="issue_type" required>
+                <option value="Battery">Battery (Jumpstart / Dead Battery)</option>
+                <option value="Tyre">Tyre (Flat / Spare Change)</option>
+                <option value="Towing">Towing (Breakdown Recovery)</option>
+                <option value="Lockout">Lockout (Key Locked Inside)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="input-pincode">Location Pincode <span class="req">*</span></label>
+              <input id="input-pincode" name="pincode" type="text" value="560102" maxlength="6" inputmode="numeric" placeholder="6-digit pincode" required />
+              <div class="field-hint">
+                Seeded pincodes:
+                <button type="button" class="link-btn" data-fill-pincode="560102">560102</button>,
+                <button type="button" class="link-btn" data-fill-pincode="560103">560103</button>,
+                <button type="button" class="link-btn" data-fill-pincode="560034">560034</button>,
+                <button type="button" class="link-btn" data-fill-pincode="560095">560095</button>
+              </div>
+            </div>
+
+            <div class="field field-full">
+              <label for="input-location-note">Landmark / Location Notes</label>
+              <input id="input-location-note" name="location_note" type="text" placeholder="e.g. Opposite HSR BDA Complex, outer service lane" />
+            </div>
+
+            <div class="field field-full idempotency-box">
+              <div class="idempotency-head">
+                <label for="input-idempotency-key">Idempotency-Key Header</label>
+                <button type="button" class="link-btn" id="btn-new-key">Generate Fresh Key</button>
+              </div>
+              <input id="input-idempotency-key" name="idempotency_key" type="text" />
+              <div class="field-hint">
+                Re-submitting with the same key &amp; payload replays the original request safely (200 OK). Changing any field while keeping the key triggers a conflict (409).
+              </div>
+            </div>
+
+            <div class="form-actions field-full">
+              <button type="submit" class="btn btn-primary" id="btn-submit-request">Submit Assistance Request</button>
+              <button type="button" class="btn btn-secondary" id="btn-test-replay" title="Re-send the exact current payload with the same Idempotency-Key">
+                Test Idempotent Replay
+              </button>
+            </div>
+          </form>
+
+          <div id="submission-result" class="result-banner hidden" role="status" aria-live="polite"></div>
+        </div>
+
+        <!-- Right: Customer Request History & Live Tracker -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>My Request Status &amp; History</h2>
+              <p class="muted">Track live dispatch progress or cancel an eligible request (OPEN / ASSIGNED).</p>
+            </div>
+            <div class="inline-controls">
+              <input id="customer-filter-policy" type="text" value="RSA-101" placeholder="Policy ID" aria-label="Filter history by Policy ID" class="input-sm" />
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-customer">Load History</button>
+            </div>
+          </div>
+
+          <div id="customer-requests-list" class="request-list">
+            <div class="empty-state">Loading customer requests...</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== DISPATCHER WORKSPACE ==================== -->
+    <section id="view-dispatcher" class="workspace" role="tabpanel" aria-labelledby="tab-dispatcher">
+      <!-- KPI Strip -->
+      <div class="kpi-strip" id="dispatcher-kpis">
+        <div class="kpi-card">
+          <span class="kpi-label">Open Queue</span>
+          <strong class="kpi-value" id="kpi-open">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Active Dispatch</span>
+          <strong class="kpi-value" id="kpi-active">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Completed</span>
+          <strong class="kpi-value" id="kpi-completed">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Cancelled</span>
+          <strong class="kpi-value" id="kpi-cancelled">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Available Fleet Slots</span>
+          <strong class="kpi-value" id="kpi-capacity">0 / 0</strong>
+        </div>
+      </div>
+
+      <div class="grid-dispatch">
+        <!-- Left: Incoming Requests Queue -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Incoming Requests Queue</h2>
+              <p class="muted">Select any request to inspect eligible partners, assign, or update status.</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-dispatcher">Refresh</button>
+          </div>
+
+          <div class="filter-bar">
+            <select id="filter-status" aria-label="Filter by status">
+              <option value="">All Statuses</option>
+              <option value="OPEN">OPEN</option>
+              <option value="ASSIGNED">ASSIGNED</option>
+              <option value="EN_ROUTE">EN_ROUTE</option>
+              <option value="ARRIVED">ARRIVED</option>
+              <option value="COMPLETED">COMPLETED</option>
+              <option value="CANCELLED">CANCELLED</option>
+            </select>
+
+            <select id="filter-issue" aria-label="Filter by issue type">
+              <option value="">All Issues</option>
+              <option value="Battery">Battery</option>
+              <option value="Tyre">Tyre</option>
+              <option value="Towing">Towing</option>
+              <option value="Lockout">Lockout</option>
+            </select>
+
+            <input id="filter-pincode" type="text" maxlength="6" placeholder="Pincode" aria-label="Filter by pincode" />
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-filters">Clear</button>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Request</th>
+                  <th>Policy / Vehicle</th>
+                  <th>Issue &amp; Pincode</th>
+                  <th>Partner</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="dispatcher-queue-body">
+                <tr><td colspan="5" class="empty-cell">Loading requests...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Right: Selected Request Detail, Partner Assignment, Status Controls & Audit Log -->
+        <div class="card" id="dispatcher-detail-panel">
+          <div class="empty-state">
+            Select a request from the queue to view details, find eligible partners, update status, and inspect the complete status history.
+          </div>
+        </div>
+      </div>
+
+      <!-- Fleet Capacity Overview -->
+      <div class="card fleet-card">
+        <div class="card-header">
+          <div>
+            <h2>Service Partner Fleet &amp; Live Capacity</h2>
+            <p class="muted">Capacity is derived atomically from active requests (ASSIGNED, EN_ROUTE, ARRIVED).</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Partner</th>
+                <th>Supported Pincodes</th>
+                <th>Supported Services</th>
+                <th>Capacity Usage</th>
+                <th>Available</th>
+              </tr>
+            </thead>
+            <tbody id="partners-table-body">
+              <tr><td colspan="5" class="empty-cell">Loading service partners...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

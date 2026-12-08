@@ -1,0 +1,739 @@
+(() => {
+  "use strict";
+
+  const state = {
+    activeTab: "customer",
+    selectedRequestId: null,
+    dispatcherRequests: [],
+    partners: [],
+  };
+
+  const LIFECYCLE_STEPS = ["OPEN", "ASSIGNED", "EN_ROUTE", "ARRIVED", "COMPLETED"];
+
+  function esc(value) {
+    if (value === null || value === undefined) return "";
+    return String(value)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  }
+
+  function generateKey() {
+    if (window.crypto && typeof window.crypto.randomUUID === "function") {
+      return `rsa-${window.crypto.randomUUID()}`;
+    }
+    return `rsa-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+  }
+
+  function formatTime(isoString) {
+    if (!isoString) return "-";
+    try {
+      const d = new Date(isoString);
+      return d.toLocaleString(undefined, {
+        month: "short",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+    } catch {
+      return isoString;
+    }
+  }
+
+  function showToast(message, tone = "info") {
+    const region = document.getElementById("toast-region");
+    const el = document.createElement("div");
+    el.className = `toast ${tone}`;
+    el.textContent = message;
+    region.appendChild(el);
+    window.setTimeout(() => {
+      el.remove();
+    }, 4200);
+  }
+
+  async function apiRequest(path, options = {}) {
+    const headers = { ...(options.headers || {}) };
+    if (options.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+    }
+    const resp = await fetch(path, {
+      ...options,
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+    const text = await resp.text();
+    let data = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      data = { error: { code: "INVALID_RESPONSE", message: "Unexpected non-JSON server response." } };
+    }
+    return {
+      ok: resp.ok,
+      status: resp.status,
+      headers: resp.headers,
+      data,
+    };
+  }
+
+  function renderStepper(status) {
+    if (status === "CANCELLED") {
+      return `<div class="stepper"><span class="step-pill cancelled">CANCELLED</span></div>`;
+    }
+    const currentIdx = LIFECYCLE_STEPS.indexOf(status);
+    return `<div class="stepper">${LIFECYCLE_STEPS.map((step, idx) => {
+      let cls = "step-pill";
+      if (idx < currentIdx) cls += " done";
+      else if (idx === currentIdx) cls += " current";
+      return `<span class="${cls}">${esc(step.replace("_", " "))}</span>`;
+    }).join("")}</div>`;
+  }
+
+  function renderTimeline(history) {
+    if (!history || history.length === 0) {
+      return `<p class="muted">No status transitions recorded.</p>`;
+    }
+    return `<ul class="timeline">${history
+      .map((item) => {
+        const transition = item.previous_status
+          ? `${esc(item.previous_status)} &rarr; ${esc(item.new_status)}`
+          : `CREATED &rarr; ${esc(item.new_status)}`;
+        return `
+          <li class="timeline-item">
+            <div class="timeline-top">
+              <span>${transition}</span>
+              <span class="timeline-time">${esc(formatTime(item.changed_at))}</span>
+            </div>
+            <div class="muted">By <strong>${esc(item.changed_by)}</strong>${item.note ? ` &mdash; ${esc(item.note)}` : ""}</div>
+          </li>
+        `;
+      })
+      .join("")}</ul>`;
+  }
+
+  // ==================== HEALTH & RESET ====================
+
+  async function checkHealth() {
+    const pill = document.getElementById("health-pill");
+    try {
+      const res = await apiRequest("/api/v1/health");
+      if (res.ok && res.data.status === "ok") {
+        pill.textContent = "API & SQLite Online";
+        pill.className = "health-pill ok";
+      } else {
+        pill.textContent = "Degraded";
+        pill.className = "health-pill err";
+      }
+    } catch {
+      pill.textContent = "Offline";
+      pill.className = "health-pill err";
+    }
+  }
+
+  async function resetDemoData() {
+    const confirmed = window.confirm(
+      "Reset all assistance requests and restore canonical seed policies (RSA-101, BASIC-202, EXPIRED-303) and partners (P-01, P-02, P-03)?"
+    );
+    if (!confirmed) return;
+
+    const res = await apiRequest("/api/v1/admin/reset", { method: "POST", body: {} });
+    if (res.ok) {
+      state.selectedRequestId = null;
+      document.getElementById("input-idempotency-key").value = generateKey();
+      document.getElementById("submission-result").classList.add("hidden");
+      showToast("Database restored to canonical seed data.", "ok");
+      await Promise.all([loadCustomerRequests(), loadDispatcherData()]);
+    } else {
+      showToast(res.data?.error?.message || "Reset failed.", "err");
+    }
+  }
+
+  // ==================== CUSTOMER WORKSPACE ====================
+
+  function readCustomerForm() {
+    return {
+      payload: {
+        policy_id: document.getElementById("input-policy-id").value,
+        vehicle_registration: document.getElementById("input-vehicle").value,
+        contact_name: document.getElementById("input-contact-name").value,
+        contact_phone: document.getElementById("input-contact-phone").value,
+        issue_type: document.getElementById("input-issue-type").value,
+        pincode: document.getElementById("input-pincode").value,
+        location_note: document.getElementById("input-location-note").value,
+      },
+      idempotencyKey: document.getElementById("input-idempotency-key").value.trim(),
+    };
+  }
+
+  async function submitCustomerRequest() {
+    const btn = document.getElementById("btn-submit-request");
+    const banner = document.getElementById("submission-result");
+    const { payload, idempotencyKey } = readCustomerForm();
+
+    btn.disabled = true;
+    try {
+      const headers = {};
+      if (idempotencyKey) {
+        headers["Idempotency-Key"] = idempotencyKey;
+      }
+      const res = await apiRequest("/api/v1/requests", {
+        method: "POST",
+        headers,
+        body: payload,
+      });
+
+      banner.classList.remove("hidden", "ok", "replay", "err");
+
+      if (res.ok) {
+        const req = res.data.request;
+        const replayed = Boolean(res.data.idempotent_replay);
+        banner.classList.add(replayed ? "replay" : "ok");
+        banner.innerHTML = `
+          <strong>${replayed ? "Idempotent Replay (200 OK — No Duplicate Created)" : "Request Accepted (201 Created)"}</strong><br />
+          Request ID: <code>${esc(req.request_id)}</code> &bull; Status: <strong>${esc(req.status)}</strong> &bull; Policy: <strong>${esc(req.policy_id)}</strong><br />
+          ${
+            replayed
+              ? "Repeated submission matched the original Idempotency-Key and payload."
+              : "Click 'Test Idempotent Replay' to confirm zero duplicates, change a field with the same key to verify 409 Conflict, or generate a fresh key for a new request."
+          }
+          <div class="banner-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-banner-fresh-key">Start New Request (Fresh Key)</button>
+          </div>
+        `;
+        const freshBtn = document.getElementById("btn-banner-fresh-key");
+        if (freshBtn) {
+          freshBtn.addEventListener("click", () => {
+            document.getElementById("input-idempotency-key").value = generateKey();
+            banner.classList.add("hidden");
+            showToast("Generated a fresh Idempotency-Key for a new request.", "info");
+          });
+        }
+        document.getElementById("customer-filter-policy").value = req.policy_id;
+        showToast(
+          replayed
+            ? `Replayed existing request ${req.request_id}.`
+            : `Request ${req.request_id} accepted.`,
+          "ok"
+        );
+        await Promise.all([loadCustomerRequests(), loadDispatcherData()]);
+      } else {
+        const err = res.data?.error || {};
+        banner.classList.add("err");
+        banner.innerHTML = `
+          <strong>Request Rejected (${esc(res.status)} &bull; ${esc(err.code || "ERROR")})</strong><br />
+          ${esc(err.message || "Unable to submit request.")}
+        `;
+        showToast(`${err.code || "Error"}: ${err.message || "Request rejected."}`, "err");
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function loadCustomerRequests() {
+    const container = document.getElementById("customer-requests-list");
+    const policyFilter = document.getElementById("customer-filter-policy").value.trim();
+    const qs = policyFilter ? `?policy_id=${encodeURIComponent(policyFilter)}` : "";
+
+    const res = await apiRequest(`/api/v1/requests${qs}`);
+    if (!res.ok) {
+      container.innerHTML = `<div class="empty-state">${esc(res.data?.error?.message || "Failed to load requests.")}</div>`;
+      return;
+    }
+
+    const requests = res.data.requests || [];
+    if (requests.length === 0) {
+      container.innerHTML = `<div class="empty-state">No requests found${policyFilter ? ` for policy <strong>${esc(policyFilter)}</strong>` : ""}. Submit a request on the left to begin.</div>`;
+      return;
+    }
+
+    const detailed = await Promise.all(
+      requests.map(async (item) => {
+        const detailRes = await apiRequest(`/api/v1/requests/${encodeURIComponent(item.request_id)}`);
+        return detailRes.ok ? detailRes.data.request : item;
+      })
+    );
+
+    container.innerHTML = detailed
+      .map((req) => {
+        const canCancel = req.allowed_transitions && req.allowed_transitions.includes("CANCELLED");
+        const partnerText = req.assigned_partner
+          ? `${esc(req.assigned_partner.partner_id)} — ${esc(req.assigned_partner.name)} (${esc(req.assigned_partner.contact_phone)})`
+          : "Awaiting dispatcher assignment";
+        return `
+          <article class="request-card">
+            <div class="request-card-head">
+              <div>
+                <span class="req-id">${esc(req.request_id)}</span>
+                <div class="muted">${esc(req.policy_id)} &bull; ${esc(req.vehicle_registration)}</div>
+              </div>
+              <span class="badge badge-${esc(req.status)}">${esc(req.status)}</span>
+            </div>
+
+            ${renderStepper(req.status)}
+
+            <div class="meta-row">
+              <span><strong>Issue:</strong> ${esc(req.issue_type)}</span>
+              <span><strong>Pincode:</strong> ${esc(req.pincode)}</span>
+              <span><strong>Contact:</strong> ${esc(req.contact_name)} (${esc(req.contact_phone)})</span>
+            </div>
+            <div class="meta-row">
+              <span><strong>Assigned Partner:</strong> ${partnerText}</span>
+            </div>
+            ${req.location_note ? `<div class="meta-row"><span><strong>Location:</strong> ${esc(req.location_note)}</span></div>` : ""}
+
+            <div class="form-actions" style="margin-bottom: 10px;">
+              ${
+                canCancel
+                  ? `<button type="button" class="btn btn-danger btn-sm" data-cancel-req="${esc(req.request_id)}">Cancel Request</button>`
+                  : `<span class="muted">Cancellation unavailable in status <strong>${esc(req.status)}</strong>.</span>`
+              }
+            </div>
+
+            <details>
+              <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:#1e40af;">
+                Status History (${(req.status_history || []).length})
+              </summary>
+              <div style="margin-top:8px;">
+                ${renderTimeline(req.status_history || [])}
+              </div>
+            </details>
+          </article>
+        `;
+      })
+      .join("");
+
+    container.querySelectorAll("[data-cancel-req]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const reqId = btn.getAttribute("data-cancel-req");
+        const reason = window.prompt(`Cancel request ${reqId}? Optional cancellation reason:`, "Customer resolved issue");
+        if (reason === null) return;
+        const cancelRes = await apiRequest(`/api/v1/requests/${encodeURIComponent(reqId)}/cancel`, {
+          method: "POST",
+          body: { actor: "customer", reason: reason.trim() },
+        });
+        if (cancelRes.ok) {
+          showToast(`Request ${reqId} cancelled.`, "ok");
+          await Promise.all([loadCustomerRequests(), loadDispatcherData()]);
+        } else {
+          showToast(cancelRes.data?.error?.message || "Could not cancel request.", "err");
+        }
+      });
+    });
+  }
+
+  // ==================== DISPATCHER WORKSPACE ====================
+
+  async function loadDispatcherData() {
+    const status = document.getElementById("filter-status").value;
+    const issue = document.getElementById("filter-issue").value;
+    const pincode = document.getElementById("filter-pincode").value.trim();
+
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (issue) params.set("issue_type", issue);
+    if (pincode.length === 6) params.set("pincode", pincode);
+
+    const [allRes, filteredRes, partnersRes] = await Promise.all([
+      apiRequest("/api/v1/requests"),
+      apiRequest(`/api/v1/requests${params.toString() ? `?${params.toString()}` : ""}`),
+      apiRequest("/api/v1/partners"),
+    ]);
+
+    if (allRes.ok && partnersRes.ok) {
+      updateKPIs(allRes.data.requests || [], partnersRes.data.partners || []);
+    }
+    if (partnersRes.ok) {
+      state.partners = partnersRes.data.partners || [];
+      renderPartnersTable(state.partners);
+    }
+    if (filteredRes.ok) {
+      state.dispatcherRequests = filteredRes.data.requests || [];
+      renderDispatcherQueue(state.dispatcherRequests);
+    }
+
+    if (state.selectedRequestId) {
+      const stillExists = (allRes.data?.requests || []).some(
+        (r) => r.request_id === state.selectedRequestId
+      );
+      if (stillExists) {
+        await loadDispatcherRequestDetail(state.selectedRequestId);
+        return;
+      }
+      state.selectedRequestId = null;
+    }
+
+    if (state.dispatcherRequests.length > 0) {
+      state.selectedRequestId = state.dispatcherRequests[0].request_id;
+      renderDispatcherQueue(state.dispatcherRequests);
+      await loadDispatcherRequestDetail(state.selectedRequestId);
+    } else {
+      document.getElementById("dispatcher-detail-panel").innerHTML = `
+        <div class="empty-state">
+          No requests in the queue yet. Submit a breakdown request from the Customer Portal to begin dispatching.
+        </div>
+      `;
+    }
+  }
+
+  function updateKPIs(allRequests, partners) {
+    let open = 0;
+    let active = 0;
+    let completed = 0;
+    let cancelled = 0;
+    for (const r of allRequests) {
+      if (r.status === "OPEN") open += 1;
+      else if (r.status === "COMPLETED") completed += 1;
+      else if (r.status === "CANCELLED") cancelled += 1;
+      else active += 1;
+    }
+    const totalCap = partners.reduce((acc, p) => acc + p.capacity, 0);
+    const availCap = partners.reduce((acc, p) => acc + p.available_capacity, 0);
+
+    document.getElementById("kpi-open").textContent = String(open);
+    document.getElementById("kpi-active").textContent = String(active);
+    document.getElementById("kpi-completed").textContent = String(completed);
+    document.getElementById("kpi-cancelled").textContent = String(cancelled);
+    document.getElementById("kpi-capacity").textContent = `${availCap} / ${totalCap}`;
+  }
+
+  function renderDispatcherQueue(requests) {
+    const tbody = document.getElementById("dispatcher-queue-body");
+    if (!requests || requests.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-cell">No matching assistance requests.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = requests
+      .map((req) => {
+        const selectedCls = req.request_id === state.selectedRequestId ? "selected" : "";
+        return `
+          <tr class="clickable ${selectedCls}" data-select-req="${esc(req.request_id)}">
+            <td>
+              <div class="req-id">${esc(req.request_id)}</div>
+              <div class="muted">${esc(formatTime(req.created_at))}</div>
+            </td>
+            <td>
+              <div><strong>${esc(req.policy_id)}</strong></div>
+              <div class="muted">${esc(req.vehicle_registration)}</div>
+            </td>
+            <td>
+              <div><strong>${esc(req.issue_type)}</strong></div>
+              <div class="muted">Pincode ${esc(req.pincode)}</div>
+            </td>
+            <td>${req.assigned_partner_id ? `<strong>${esc(req.assigned_partner_id)}</strong>` : `<span class="muted">Unassigned</span>`}</td>
+            <td><span class="badge badge-${esc(req.status)}">${esc(req.status)}</span></td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    tbody.querySelectorAll("[data-select-req]").forEach((row) => {
+      row.addEventListener("click", async () => {
+        state.selectedRequestId = row.getAttribute("data-select-req");
+        renderDispatcherQueue(state.dispatcherRequests);
+        await loadDispatcherRequestDetail(state.selectedRequestId);
+      });
+    });
+  }
+
+  async function loadDispatcherRequestDetail(requestId) {
+    const panel = document.getElementById("dispatcher-detail-panel");
+    const [reqRes, eligRes] = await Promise.all([
+      apiRequest(`/api/v1/requests/${encodeURIComponent(requestId)}`),
+      apiRequest(`/api/v1/requests/${encodeURIComponent(requestId)}/eligible-partners?include_ineligible=true`),
+    ]);
+
+    if (!reqRes.ok) {
+      panel.innerHTML = `<div class="empty-state">${esc(reqRes.data?.error?.message || "Request not found.")}</div>`;
+      return;
+    }
+
+    const req = reqRes.data.request;
+    const eligible = eligRes.ok ? eligRes.data.eligible_partners || [] : [];
+    const ineligible = eligRes.ok ? eligRes.data.ineligible_partners || [] : [];
+    const canAssign = req.status === "OPEN";
+    const nextStatuses = (req.allowed_transitions || []).filter((s) => s !== "ASSIGNED");
+
+    const actionLabels = {
+      EN_ROUTE: { label: "Mark En Route", cls: "btn-primary" },
+      ARRIVED: { label: "Mark Arrived", cls: "btn-primary" },
+      COMPLETED: { label: "Mark Completed", cls: "btn-success" },
+      CANCELLED: { label: "Cancel Request", cls: "btn-danger" },
+    };
+
+    panel.innerHTML = `
+      <div class="card-header" style="margin-bottom:10px;">
+        <div>
+          <h2 class="req-id" style="font-size:17px;">${esc(req.request_id)}</h2>
+          <p class="muted">Created ${esc(formatTime(req.created_at))} &bull; Version ${esc(req.version)}</p>
+        </div>
+        <span class="badge badge-${esc(req.status)}">${esc(req.status)}</span>
+      </div>
+
+      ${renderStepper(req.status)}
+
+      <div class="kv-grid">
+        <div><span class="kv-label">Policy</span><strong>${esc(req.policy_id)}</strong> (${esc(req.policy_holder_name)})</div>
+        <div><span class="kv-label">Vehicle</span><strong>${esc(req.vehicle_registration)}</strong></div>
+        <div><span class="kv-label">Customer Contact</span>${esc(req.contact_name)} &bull; ${esc(req.contact_phone)}</div>
+        <div><span class="kv-label">Issue &amp; Pincode</span><strong>${esc(req.issue_type)}</strong> &bull; ${esc(req.pincode)}</div>
+        <div><span class="kv-label">Assigned Partner</span>${
+          req.assigned_partner
+            ? `<strong>${esc(req.assigned_partner.partner_id)}</strong> — ${esc(req.assigned_partner.name)}`
+            : `<span class="muted">None</span>`
+        }</div>
+        <div><span class="kv-label">Location Note</span>${esc(req.location_note || "—")}</div>
+      </div>
+
+      ${
+        canAssign
+          ? `
+        <div class="detail-section">
+          <h3>Eligible Service Partners (${eligible.length})</h3>
+          ${
+            eligible.length > 0
+              ? eligible
+                  .map(
+                    (p) => `
+                <div class="partner-option">
+                  <div>
+                    <strong>${esc(p.partner_id)} — ${esc(p.name)}</strong>
+                    <div class="muted">
+                      Available capacity: <strong>${esc(p.available_capacity)}/${esc(p.capacity)}</strong> &bull;
+                      Services: ${esc(p.supported_services.join(", "))}
+                    </div>
+                  </div>
+                  <button type="button" class="btn btn-primary btn-sm" data-assign-partner="${esc(p.partner_id)}">
+                    Assign Partner
+                  </button>
+                </div>
+              `
+                  )
+                  .join("")
+              : `<div class="result-banner err" style="margin-top:0;">No eligible service partners currently have capacity for <strong>${esc(req.issue_type)}</strong> in pincode <strong>${esc(req.pincode)}</strong>.</div>`
+          }
+
+          ${
+            ineligible.length > 0
+              ? `
+            <details style="margin-top:10px;">
+              <summary style="cursor:pointer;font-size:12.5px;color:#475569;font-weight:600;">
+                Ineligible Partners (${ineligible.length}) — Why excluded?
+              </summary>
+              <div style="margin-top:8px;">
+                ${ineligible
+                  .map(
+                    (p) => `
+                  <div class="partner-option ineligible">
+                    <div>
+                      <strong>${esc(p.partner_id)} — ${esc(p.name)}</strong>
+                      <ul class="reason-list">
+                        ${(p.ineligibility_reasons || []).map((r) => `<li>${esc(r)}</li>`).join("")}
+                      </ul>
+                    </div>
+                  </div>
+                `
+                  )
+                  .join("")}
+              </div>
+            </details>
+          `
+              : ""
+          }
+        </div>
+      `
+          : ""
+      }
+
+      <div class="detail-section">
+        <h3>Update Service Status</h3>
+        ${
+          nextStatuses.length > 0
+            ? `
+          <div class="field" style="margin-bottom:10px;">
+            <label for="dispatcher-status-note">Optional Transition Note</label>
+            <input id="dispatcher-status-note" type="text" placeholder="e.g. Partner departed HSR hub, ETA 18 mins" />
+          </div>
+          <div class="form-actions">
+            ${nextStatuses
+              .map((st) => {
+                const cfg = actionLabels[st] || { label: st, cls: "btn-secondary" };
+                return `<button type="button" class="btn ${cfg.cls} btn-sm" data-transition-status="${esc(st)}">${esc(cfg.label)}</button>`;
+              })
+              .join("")}
+          </div>
+        `
+            : `<p class="muted">Request is in terminal status <strong>${esc(req.status)}</strong> and cannot be reopened or modified.</p>`
+        }
+      </div>
+
+      <div class="detail-section">
+        <h3>Complete Audit History (${(req.status_history || []).length})</h3>
+        ${renderTimeline(req.status_history || [])}
+      </div>
+    `;
+
+    panel.querySelectorAll("[data-assign-partner]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const partnerId = btn.getAttribute("data-assign-partner");
+        btn.disabled = true;
+        try {
+          const res = await apiRequest(`/api/v1/requests/${encodeURIComponent(req.request_id)}/assign`, {
+            method: "POST",
+            body: { partner_id: partnerId, actor: "dispatcher:ops" },
+          });
+          if (res.ok) {
+            showToast(`Assigned ${partnerId} to ${req.request_id}.`, "ok");
+            await Promise.all([loadDispatcherData(), loadCustomerRequests()]);
+          } else {
+            showToast(res.data?.error?.message || "Assignment failed.", "err");
+            await loadDispatcherData();
+          }
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    panel.querySelectorAll("[data-transition-status]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const nextStatus = btn.getAttribute("data-transition-status");
+        const noteEl = document.getElementById("dispatcher-status-note");
+        const note = noteEl ? noteEl.value.trim() : "";
+        btn.disabled = true;
+        try {
+          const res = await apiRequest(`/api/v1/requests/${encodeURIComponent(req.request_id)}/status`, {
+            method: "PATCH",
+            body: { status: nextStatus, actor: "dispatcher:ops", note },
+          });
+          if (res.ok) {
+            showToast(`Updated ${req.request_id} to ${nextStatus}.`, "ok");
+            await Promise.all([loadDispatcherData(), loadCustomerRequests()]);
+          } else {
+            showToast(res.data?.error?.message || "Status update failed.", "err");
+          }
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+  }
+
+  function renderPartnersTable(partners) {
+    const tbody = document.getElementById("partners-table-body");
+    if (!partners || partners.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-cell">No service partners configured.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = partners
+      .map((p) => {
+        const pct = Math.min(100, Math.round((p.active_assignments / p.capacity) * 100));
+        const isFull = p.available_capacity === 0;
+        return `
+          <tr>
+            <td>
+              <strong>${esc(p.partner_id)}</strong> &mdash; ${esc(p.name)}
+              <div class="muted">${esc(p.contact_phone)}</div>
+            </td>
+            <td>${esc(p.supported_pincodes.join(", "))}</td>
+            <td>${esc(p.supported_services.join(", "))}</td>
+            <td>
+              <span class="cap-bar"><span class="cap-fill ${isFull ? "full" : ""}" style="width:${pct}%"></span></span>
+              <strong>${esc(p.active_assignments)} / ${esc(p.capacity)}</strong> active
+            </td>
+            <td>
+              <span class="badge ${isFull ? "badge-CANCELLED" : "badge-COMPLETED"}">
+                ${isFull ? "FULL (0)" : `${esc(p.available_capacity)} FREE`}
+              </span>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
+  // ==================== NAVIGATION & EVENTS ====================
+
+  function switchTab(tab) {
+    state.activeTab = tab;
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      const isActive = btn.getAttribute("data-tab") === tab;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-selected", String(isActive));
+    });
+    document.getElementById("view-customer").classList.toggle("active", tab === "customer");
+    document.getElementById("view-dispatcher").classList.toggle("active", tab === "dispatcher");
+    if (tab === "dispatcher") {
+      loadDispatcherData();
+    } else {
+      loadCustomerRequests();
+    }
+  }
+
+  function bindEvents() {
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => switchTab(btn.getAttribute("data-tab")));
+    });
+
+    document.getElementById("btn-reset-demo").addEventListener("click", resetDemoData);
+
+    document.getElementById("btn-new-key").addEventListener("click", () => {
+      document.getElementById("input-idempotency-key").value = generateKey();
+    });
+
+    document.querySelectorAll("[data-fill-policy]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const pid = chip.getAttribute("data-fill-policy");
+        document.getElementById("input-policy-id").value = pid;
+        document.getElementById("input-idempotency-key").value = generateKey();
+      });
+    });
+
+    document.querySelectorAll("[data-fill-pincode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("input-pincode").value = btn.getAttribute("data-fill-pincode");
+      });
+    });
+
+    document.getElementById("customer-request-form").addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      await submitCustomerRequest();
+    });
+
+    document.getElementById("btn-test-replay").addEventListener("click", async () => {
+      await submitCustomerRequest();
+    });
+
+    document.getElementById("btn-refresh-customer").addEventListener("click", loadCustomerRequests);
+    document.getElementById("btn-refresh-dispatcher").addEventListener("click", loadDispatcherData);
+
+    ["filter-status", "filter-issue", "filter-pincode"].forEach((id) => {
+      document.getElementById(id).addEventListener("change", loadDispatcherData);
+    });
+    document.getElementById("filter-pincode").addEventListener("input", () => {
+      const val = document.getElementById("filter-pincode").value.trim();
+      if (val.length === 0 || val.length === 6) {
+        loadDispatcherData();
+      }
+    });
+
+    document.getElementById("btn-clear-filters").addEventListener("click", () => {
+      document.getElementById("filter-status").value = "";
+      document.getElementById("filter-issue").value = "";
+      document.getElementById("filter-pincode").value = "";
+      loadDispatcherData();
+    });
+  }
+
+  async function init() {
+    document.getElementById("input-idempotency-key").value = generateKey();
+    bindEvents();
+    await checkHealth();
+    await Promise.all([loadCustomerRequests(), loadDispatcherData()]);
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();
