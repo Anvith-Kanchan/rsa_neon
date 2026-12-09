@@ -167,23 +167,17 @@ class RoadsideAssistWSGIApp:
         try:
             raw = raw_bytes.decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise ValidationAppError("Request body must be valid UTF-8 JSON.", error_code="INVALID_JSON") from exc
+            raise ValidationAppError("Malformed JSON request body.") from exc
         if not raw or not raw.strip():
             if allow_empty:
                 return {}
-            raise ValidationAppError("Request body must be valid JSON.", error_code="INVALID_JSON")
+            raise ValidationAppError("Request body must be a valid JSON object.")
         try:
             parsed = json.loads(raw)
         except json.JSONDecodeError as exc:
-            raise ValidationAppError(
-                f"Malformed JSON request body: {exc.msg}.",
-                error_code="INVALID_JSON",
-            ) from exc
+            raise ValidationAppError("Malformed JSON request body.") from exc
         if not isinstance(parsed, dict):
-            raise ValidationAppError(
-                "JSON payload must be an object.",
-                error_code="INVALID_JSON",
-            )
+            raise ValidationAppError("JSON request body must be an object.")
         return parsed
 
     @staticmethod
@@ -560,7 +554,7 @@ class RoadsideAssistWSGIApp:
             response = self._json_response(
                 {
                     "error": {
-                        "code": "INTERNAL_ERROR",
+                        "code": "INTERNAL_SERVER_ERROR",
                         "message": "An unexpected server error occurred.",
                     },
                     "request_id": trace_id,

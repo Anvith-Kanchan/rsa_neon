@@ -399,6 +399,7 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
             self.app.service.outbox_repo.insert_event = original_insert
 
         self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.get_json()["error"]["code"], "INTERNAL_SERVER_ERROR")
         with self.db.read_connection() as conn:
             after_requests = int(conn.execute(text("SELECT COUNT(*) FROM assistance_requests")).scalar() or 0)
             after_history = int(conn.execute(text("SELECT COUNT(*) FROM request_status_history")).scalar() or 0)
@@ -553,6 +554,7 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
             headers={"Content-Type": "application/json"},
         )
         self.assertEqual(bad_json.status_code, 400)
+        self.assertEqual(bad_json.get_json()["error"]["code"], "VALIDATION_ERROR")
         oversized = self.client.post(
             "/api/v1/requests",
             data="x" * (65 * 1024),
