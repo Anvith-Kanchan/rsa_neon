@@ -5,6 +5,7 @@ import logging
 import mimetypes
 import re
 import time
+import threading
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -93,6 +94,8 @@ class RoadsideAssistWSGIApp:
         self.embedding_provider = embedding_provider or build_embedding_provider(self.settings)
         self.llm_provider = llm_provider or build_llm_provider(self.settings)
         self.outbox_repo = OutboxRepository()
+        # Bound long-lived SSE requests per worker; leave worker threads for API traffic.
+        self._sse_slots = threading.BoundedSemaphore(MAX_SSE_CONNECTIONS_PER_WORKER)
         self.service = AssistService(
             self.db,
             outbox_repo=self.outbox_repo,
@@ -448,56 +451,73 @@ class RoadsideAssistWSGIApp:
             events = self.outbox_repo.list_recent_events(conn, limit=limit)
         return self._json_response({"events": events, "count": len(events)})
 
+    def _iter_sse_events(self, last_id: str, max_events_int: int | None) -> Iterator[str]:
+        emitted = 0
+        yield f"event: connected\\ndata: {json.dumps({'stream': self.redis.event_stream, 'last_id': last_id})}\\n\\n"
+        while True:
+            if max_events_int is not None and emitted >= max_events_int:
+                break
+            if not self.redis.ping():
+                yield f"event: degraded\\ndata: {json.dumps({'message': 'Redis temporarily unavailable; use polling fallback.'})}\\n\\n"
+                if max_events_int is not None:
+                    break
+                time.sleep(3.0)
+                continue
+            try:
+                entries = self.redis.read_stream_since(last_id=last_id, count=10, block_ms=5000)
+            except Exception:
+                yield ": heartbeat\\n\\n"
+                if max_events_int is not None:
+                    break
+                time.sleep(2.0)
+                continue
+
+            if not entries:
+                yield ": heartbeat\\n\\n"
+                if max_events_int is not None:
+                    break
+                continue
+
+            for msg_id, fields in entries:
+                last_id = msg_id
+                emitted += 1
+                try:
+                    parsed_payload = json.loads(fields.get("payload") or "{}")
+                except ValueError:
+                    parsed_payload = {}
+                frame = {
+                    "stream_id": msg_id,
+                    "event_id": fields.get("event_id"),
+                    "event_type": fields.get("event_type"),
+                    "aggregate_id": fields.get("aggregate_id"),
+                    "payload": parsed_payload,
+                    "created_at": fields.get("created_at"),
+                }
+                yield f"id: {msg_id}\\nevent: {fields.get('event_type', 'message')}\\ndata: {json.dumps(frame)}\\n\\n"
+
     def events_stream(self, request: Request) -> Response:
         raw_last_id = (request.headers.get("Last-Event-ID") or request.args.get("last_id") or "$").strip()
         last_id = raw_last_id if _SSE_STREAM_ID_RE.match(raw_last_id) else "$"
         max_events = request.args.get("max_events")
         max_events_int = int(max_events) if (max_events and max_events.isdigit()) else None
 
-        def event_generator() -> Iterator[str]:
-            nonlocal last_id
-            emitted = 0
-            yield f"event: connected\ndata: {json.dumps({'stream': self.redis.event_stream, 'last_id': last_id})}\n\n"
-            while True:
-                if max_events_int is not None and emitted >= max_events_int:
-                    break
-                if not self.redis.ping():
-                    yield f"event: degraded\ndata: {json.dumps({'message': 'Redis temporarily unavailable; use polling fallback.'})}\n\n"
-                    if max_events_int is not None:
-                        break
-                    time.sleep(3.0)
-                    continue
-                try:
-                    entries = self.redis.read_stream_since(last_id=last_id, count=10, block_ms=5000)
-                except Exception:
-                    yield ": heartbeat\n\n"
-                    if max_events_int is not None:
-                        break
-                    time.sleep(2.0)
-                    continue
-
-                if not entries:
-                    yield ": heartbeat\n\n"
-                    if max_events_int is not None:
-                        break
-                    continue
-
-                for msg_id, fields in entries:
-                    last_id = msg_id
-                    emitted += 1
-                    try:
-                        parsed_payload = json.loads(fields.get("payload") or "{}")
-                    except ValueError:
-                        parsed_payload = {}
-                    frame = {
-                        "stream_id": msg_id,
-                        "event_id": fields.get("event_id"),
-                        "event_type": fields.get("event_type"),
-                        "aggregate_id": fields.get("aggregate_id"),
-                        "payload": parsed_payload,
-                        "created_at": fields.get("created_at"),
+        if not self._sse_slots.acquire(blocking=False):
+            return self._json_response(
+                {
+                    "error": {
+                        "code": "SSE_CAPACITY_EXCEEDED",
+                        "message": "The live event connection limit for this worker is reached. Retry shortly.",
                     }
-                    yield f"id: {msg_id}\nevent: {fields.get('event_type', 'message')}\ndata: {json.dumps(frame)}\n\n"
+                },
+                status=503,
+                headers={"Retry-After": "5"},
+            )
+
+        def event_generator() -> Iterator[str]:
+            try:
+                yield from self._iter_sse_events(last_id, max_events_int)
+            finally:
+                self._sse_slots.release()
 
         return Response(
             event_generator(),
