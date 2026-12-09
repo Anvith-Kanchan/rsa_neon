@@ -246,6 +246,36 @@ class KnowledgeRepository:
             )
         return results
 
+    def get_source_chunks(
+        self, conn: Connection, *, source_type: str, source_id: str
+    ) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            text(
+                """
+                SELECT source_type, source_id, chunk_index, title, content, metadata,
+                       source_version, embedding_model, updated_at
+                FROM knowledge_chunks
+                WHERE source_type = :source_type AND source_id = :source_id
+                ORDER BY chunk_index ASC
+                """
+            ),
+            {"source_type": source_type, "source_id": source_id},
+        ).mappings().all()
+        return [
+            {
+                "source_type": row["source_type"],
+                "source_id": row["source_id"],
+                "chunk_index": int(row["chunk_index"]),
+                "title": row["title"],
+                "content": row["content"],
+                "metadata": row["metadata"] or {},
+                "source_version": int(row["source_version"]),
+                "embedding_model": row["embedding_model"],
+                "updated_at": to_iso_z(row["updated_at"]),
+            }
+            for row in rows
+        ]
+
     def get_index_stats(self, conn: Connection) -> dict[str, Any]:
         row = conn.execute(
             text(
