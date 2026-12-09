@@ -135,6 +135,16 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         )
 
 
+    def test_sse_replay_gap_is_reported_when_stream_history_was_trimmed(self) -> None:
+        original = self.redis.get_stream_bounds
+        self.redis.get_stream_bounds = lambda: {"oldest_id": "10-0", "newest_id": "12-0"}
+        try:
+            frames = list(self.app._iter_sse_events("2-0", 0))
+        finally:
+            self.redis.get_stream_bounds = original
+        self.assertTrue(any("event: replay_gap" in frame for frame in frames))
+        self.assertTrue(any("oldest_available_id" in frame for frame in frames))
+
     def test_sse_connection_limit_is_bounded_and_released(self) -> None:
         original_slots = self.app._sse_slots
         self.app._sse_slots = type(original_slots)(0)
