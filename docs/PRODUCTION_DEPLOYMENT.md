@@ -12,6 +12,26 @@ user default off
 user rsa_app on >REPLACE_WITH_RANDOM_REDIS_PASSWORD ~rsa:* &rsa:* +ping +get +setex +del +incr +zremrangebyscore +zadd +zcard +expire +multi +exec +discard +xgroup|create +xadd +xread +xreadgroup +xautoclaim +xack +xpending +xinfo|streams +xlen +client|setinfo
 ```
 
+## Provision real operating data before public traffic
+
+The production profile intentionally does not call `ensure_seed_data()` and does not populate synthetic demo rows. A new production database therefore has an empty policy/partner registry after migrations. Do not run the development seed command against production: it inserts example policies, partner phone numbers and service coverage.
+
+When migrating a legacy SQLite installation, first take a consistent, protected backup of the source database. Keep the file outside the repository and validate it with the migration utility's default dry-run mode. After the report shows no foreign-key or record errors, import using the migration login. With the production Compose services running and before connecting the public reverse proxy, run this from PowerShell:
+
+```powershell
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.production.yml run --rm --no-deps `
+  -v "C:\rsa-import\legacy.db:/data/legacy.db:ro" `
+  migrate python scripts/migrate_sqlite_to_postgres.py --sqlite-path /data/legacy.db --dry-run
+
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.production.yml run --rm --no-deps `
+  -v "C:\rsa-import\legacy.db:/data/legacy.db:ro" `
+  migrate python scripts/migrate_sqlite_to_postgres.py --sqlite-path /data/legacy.db --apply
+```
+
+The migration service reads the migrator database URL from its mounted secret. It imports the seven supported relational tables in parent-first order and is idempotent for repeated imports. Keep the migration report with the change record, verify policy/partner counts and coverage mappings, and reconcile the imported request/history counts before allowing traffic. This does not migrate the vector index; run the approved knowledge ingestion and HNSW verification procedure after data import.
+
+If no supported SQLite source exists, prepare a reviewed and auditable import process for your actual policy/partner source system before enabling customer intake. This repository does not yet provide a general CSV/ERP import wizard, and empty production tables must not be hidden by synthetic records.
+
 Copy `.env.production.example` to `.env.production`, update paths and protect it. Validate/start:
 ```powershell
 docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.production.yml config -q
