@@ -301,6 +301,58 @@ class AnalyticsService:
             })
         return {"source": "postgresql", "count": len(items), "items": items}
 
+    def coverage_mismatch(self) -> dict[str, Any]:
+        """Compare 28-day pincode/service demand with currently eligible partner capacity."""
+        query = text(
+            """
+            WITH demand AS (
+              SELECT pincode, issue_type, COUNT(*) AS requests_28d
+              FROM assistance_requests
+              WHERE created_at >= CURRENT_TIMESTAMP - INTERVAL '28 days'
+              GROUP BY pincode, issue_type
+            ), partner_load AS (
+              SELECT assigned_partner_id AS partner_id, COUNT(*) AS active_assignments
+              FROM assistance_requests
+              WHERE status IN ('ASSIGNED', 'EN_ROUTE', 'ARRIVED')
+                AND assigned_partner_id IS NOT NULL
+              GROUP BY assigned_partner_id
+            ), coverage AS (
+              SELECT pp.pincode, ps.service_type AS issue_type,
+                COUNT(*) FILTER (
+                  WHERE sp.status = 'ACTIVE'
+                    AND sp.capacity > COALESCE(pl.active_assignments, 0)
+                ) AS eligible_partner_count,
+                COUNT(*) FILTER (WHERE sp.status = 'ACTIVE') AS active_covering_partners
+              FROM service_partners sp
+              JOIN partner_pincodes pp ON pp.partner_id = sp.partner_id
+              JOIN partner_services ps ON ps.partner_id = sp.partner_id
+              LEFT JOIN partner_load pl ON pl.partner_id = sp.partner_id
+              GROUP BY pp.pincode, ps.service_type
+            )
+            SELECT d.pincode, d.issue_type, d.requests_28d,
+              COALESCE(c.eligible_partner_count, 0) AS eligible_partner_count,
+              COALESCE(c.active_covering_partners, 0) AS active_covering_partners
+            FROM demand d
+            LEFT JOIN coverage c ON c.pincode = d.pincode AND c.issue_type = d.issue_type
+            ORDER BY d.requests_28d DESC, d.pincode, d.issue_type
+            """
+        )
+        with self.db.read_connection() as conn:
+            rows = conn.execute(query).mappings().all()
+        items = []
+        for row in rows:
+            eligible = int(row["eligible_partner_count"])
+            items.append({
+                "pincode": row["pincode"],
+                "issue_type": row["issue_type"],
+                "requests_last_28_days": int(row["requests_28d"]),
+                "eligible_partner_count": eligible,
+                "active_covering_partners": int(row["active_covering_partners"]),
+                "coverage_status": "uncovered" if eligible == 0 else ("constrained" if eligible == 1 else "multiple_eligible_partners"),
+                "basis": "Current partner status, service/pincode coverage and authoritative active-assignment capacity compared with PostgreSQL request history.",
+            })
+        return {"source": "postgresql", "window_days": 28, "count": len(items), "items": items}
+
     def forecast(
         self, *, date_to: str | None = None, horizon_days: int = 7,
     ) -> dict[str, Any]:
