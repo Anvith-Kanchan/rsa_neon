@@ -23,7 +23,6 @@ def production_env(registry: dict) -> dict[str, str]:
         "AUTH_ENABLED": "true",
         "ALLOW_DEMO_RESET": "false",
         "ENABLE_HSTS": "true",
-        "TRUSTED_PROXY_HOPS": "1",
         "DATABASE_URL": "postgresql+psycopg://rsa_api:secret@db:5432/rsa_neon",
         "REDIS_URL": "redis://:secret@redis:6379/0",
         "API_TOKENS_JSON": json.dumps(registry),

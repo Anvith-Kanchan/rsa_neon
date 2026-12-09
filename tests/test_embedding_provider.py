@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import os
+import sys
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from app.config import Settings
 from app.infrastructure.embeddings.provider import (
@@ -26,6 +28,23 @@ class TestEmbeddingProviderIsolation(unittest.TestCase):
         vectors = provider.embed_texts(["dead battery in an underground car park"])
         self.assertEqual(len(vectors), 1)
         self.assertEqual(len(vectors[0]), 384)
+
+    def test_local_model_loader_explicitly_disables_remote_code(self) -> None:
+        expected_model = object()
+        constructor = Mock(return_value=expected_model)
+        provider = LocalSentenceTransformerProvider(
+            model_name="sentence-transformers/test-model",
+            revision="a" * 40,
+        )
+        fake_module = SimpleNamespace(SentenceTransformer=constructor)
+        with patch.dict(sys.modules, {"sentence_transformers": fake_module}):
+            loaded = provider._load_model()
+        self.assertIs(loaded, expected_model)
+        constructor.assert_called_once_with(
+            "sentence-transformers/test-model",
+            revision="a" * 40,
+            trust_remote_code=False,
+        )
 
     def test_local_provider_failure_does_not_change_vector_space(self) -> None:
         provider = LocalSentenceTransformerProvider(
