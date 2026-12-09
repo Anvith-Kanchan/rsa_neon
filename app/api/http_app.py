@@ -143,6 +143,7 @@ class RoadsideAssistWSGIApp:
                 Rule("/api/v1/intelligence/search", endpoint="intelligence_search", methods=["POST"]),
                 Rule("/api/v1/intelligence/incidents/<incident_id>", endpoint="intelligence_incident_detail", methods=["GET"]),
                 Rule("/api/v1/intelligence/compare", endpoint="intelligence_compare", methods=["POST"]),
+                Rule("/api/v1/intelligence/sources/<source_id>", endpoint="intelligence_source_detail", methods=["GET"]),
                 Rule("/api/v1/intelligence/ask", endpoint="intelligence_ask", methods=["POST"]),
                 Rule("/api/v1/intelligence/ingest", endpoint="intelligence_ingest", methods=["POST"]),
                 Rule("/api/v1/analytics/overview", endpoint="analytics_overview", methods=["GET"]),
@@ -232,6 +233,7 @@ class RoadsideAssistWSGIApp:
             "intelligence_search": {"admin", "dispatcher"},
             "intelligence_incident_detail": {"admin", "dispatcher"},
             "intelligence_compare": {"admin", "dispatcher"},
+            "intelligence_source_detail": {"admin", "dispatcher"},
             "intelligence_ask": {"admin", "dispatcher"},
             "intelligence_ingest": {"admin"},
             "analytics_overview": {"admin", "dispatcher"},
@@ -561,6 +563,16 @@ class RoadsideAssistWSGIApp:
 
     def intelligence_incident_detail(self, _request: Request, incident_id: str) -> Response:
         return self._json_response(self.intelligence.get_incident_detail(incident_id))
+
+    def intelligence_source_detail(self, request: Request, source_id: str) -> Response:
+        source_type = (request.args.get("source_type") or "").strip().upper()
+        if not source_type:
+            raise ValidationAppError("source_type query parameter is required.")
+        try:
+            result = self.intelligence.get_source_detail(source_type, source_id)
+        except ValueError as exc:
+            raise ValidationAppError(str(exc)) from exc
+        return self._json_response(result)
 
     def intelligence_compare(self, request: Request) -> Response:
         raw_body = self._parse_json_body(request)
