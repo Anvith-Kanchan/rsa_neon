@@ -164,11 +164,12 @@ class AnalyticsService:
 
     def demand_pincodes(
         self, *, limit: int = 20, date_from: str | None = None,
-        date_to: str | None = None, issue_type: str | None = None,
-        status: str | None = None,
+        date_to: str | None = None, pincode: str | None = None,
+        issue_type: str | None = None, status: str | None = None,
     ) -> dict[str, Any]:
         where, params = self._where(
-            date_from=date_from, date_to=date_to, issue_type=issue_type, status=status,
+            date_from=date_from, date_to=date_to, pincode=pincode,
+            issue_type=issue_type, status=status,
         )
         params["limit"] = min(100, max(1, limit))
         query = text(
