@@ -135,6 +135,42 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         )
 
 
+    def test_analytics_endpoints_are_role_scoped_and_postgres_backed(self) -> None:
+        anonymous = Client(self.app)
+        self.assertEqual(anonymous.get("/api/v1/analytics/overview").status_code, 401)
+        customer = self._client_for_role("customer")
+        self.assertEqual(customer.get("/api/v1/analytics/overview").status_code, 403)
+
+        overview = self.client.get("/api/v1/analytics/overview")
+        self.assertEqual(overview.status_code, 200)
+        self.assertEqual(overview.get_json()["source"], "postgresql")
+        self.assertEqual(overview.get_json()["open_requests"], 0)
+
+        trends = self.client.get("/api/v1/analytics/demand/trends?granularity=daily")
+        self.assertEqual(trends.status_code, 200)
+        self.assertEqual(trends.get_json()["items"], [])
+
+        pincodes = self.client.get("/api/v1/analytics/demand/pincodes")
+        self.assertEqual(pincodes.status_code, 200)
+        self.assertEqual(pincodes.get_json()["items"], [])
+
+        issues = self.client.get("/api/v1/analytics/demand/issues")
+        self.assertEqual(issues.status_code, 200)
+        self.assertEqual(issues.get_json()["items"], [])
+
+        workload = self.client.get("/api/v1/analytics/partners/workload")
+        self.assertEqual(workload.status_code, 200)
+        self.assertEqual(workload.get_json()["count"], 3)
+        self.assertTrue(all(item["historical_utilisation"] is None for item in workload.get_json()["items"]))
+
+        forecast = self.client.get("/api/v1/analytics/forecast")
+        self.assertEqual(forecast.status_code, 200)
+        self.assertEqual(forecast.get_json()["items"], [])
+
+        invalid = self.client.get("/api/v1/analytics/demand/trends?date_from=not-a-date")
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(invalid.get_json()["error"]["code"], "VALIDATION_ERROR")
+
     def test_authentication_policy_scope_security_headers_and_legacy_history(self) -> None:
         anonymous = Client(self.app)
         public_health = anonymous.get("/api/v1/health")
