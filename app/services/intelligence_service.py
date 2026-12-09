@@ -226,6 +226,32 @@ class IntelligenceService:
             }
         }
 
+    def get_source_detail(self, source_type: str, source_id: str) -> dict[str, Any]:
+        normalized_type = source_type.strip().upper()
+        normalized_id = source_id.strip()
+        if normalized_type == "INCIDENT":
+            return self.get_incident_detail(normalized_id)
+        if normalized_type not in {"SOP", "TROUBLESHOOTING", "GUIDELINE"}:
+            raise ValueError("Unsupported knowledge source type.")
+        with self.db.read_connection() as conn:
+            chunks = self.knowledge_repo.get_source_chunks(
+                conn, source_type=normalized_type, source_id=normalized_id
+            )
+        if not chunks:
+            raise NotFoundError(
+                f"Knowledge source '{normalized_id}' was not found.",
+                error_code="SOURCE_NOT_FOUND",
+            )
+        return {
+            "source": {
+                "source_type": normalized_type,
+                "source_id": normalized_id,
+                "title": chunks[0]["title"],
+                "source_version": max(item["source_version"] for item in chunks),
+                "chunks": chunks,
+            }
+        }
+
     def compare_incidents(self, request_ids: list[str]) -> dict[str, Any]:
         normalized_ids = list(dict.fromkeys(item.strip().upper() for item in request_ids))
         if not 2 <= len(normalized_ids) <= 4:
