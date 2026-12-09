@@ -96,6 +96,7 @@ def _upsert_seed_records(conn: Connection) -> None:
 def ensure_seed_data(db: Database) -> None:
     with db.write_transaction() as conn:
         _upsert_seed_records(conn)
+    ensure_demo_analytics_data(db)
 
 
 def reset_to_seed_data(db: Database, *, clear_knowledge_incidents: bool = True) -> None:
@@ -112,6 +113,66 @@ def reset_to_seed_data(db: Database, *, clear_knowledge_incidents: bool = True) 
         conn.execute(text("DELETE FROM service_partners"))
         conn.execute(text("DELETE FROM policies"))
         _upsert_seed_records(conn)
+
+
+# Deterministic synthetic analytics rows live in dedicated demo tables, never in dispatch records.
+def ensure_demo_analytics_data(db: Database, *, days: int = 180) -> int:
+    import math
+    import random
+    from datetime import date, timedelta
+
+    today = date.today()
+    start = today - timedelta(days=days - 1)
+    pincodes = {"560102": 1.10, "560103": 0.88, "560034": 1.22, "560095": 0.76}
+    issues = {"Battery": 2.5, "Tyre": 1.9, "Towing": 0.85, "Lockout": 0.72}
+    partners = [
+        ("P-01", "HSR Rapid Recovery", 1, 0.62),
+        ("P-02", "Koramangala RoadCare Fleet", 2, 0.71),
+        ("P-03", "Bengaluru Heavy Tow Unit", 1, 0.48),
+    ]
+    demand_rows, partner_rows = [], []
+    for offset in range(days):
+        day = start + timedelta(days=offset)
+        rng = random.Random(20261209 + day.toordinal())
+        weekday = 1.12 if day.weekday() >= 5 else 1.0
+        season = 1 + 0.13 * math.sin(offset / 13) + 0.07 * math.sin(offset / 31)
+        for pin, pin_factor in pincodes.items():
+            for issue, issue_factor in issues.items():
+                expected = pin_factor * issue_factor * weekday * season
+                count = max(0, round(rng.gauss(expected, max(0.55, math.sqrt(expected) * 0.62))))
+                completed = min(count, round(count * min(0.96, max(0.72, rng.gauss(0.87, 0.035)))))
+                cancelled = min(count - completed, round(count * min(0.12, max(0.02, rng.gauss(0.055, 0.012)))))
+                demand_rows.append({
+                    "day": day, "pincode": pin, "issue_type": issue, "request_count": count,
+                    "completed": completed, "cancelled": cancelled, "active": count - completed - cancelled,
+                    "average_response_seconds": round(rng.uniform(480, 2040), 2),
+                    "average_completion_seconds": round(rng.uniform(2280, 6720), 2),
+                })
+        for partner_id, name, capacity, base in partners:
+            utilisation = min(96, max(12, base * 100 + rng.gauss(0, 12) + 5 * math.sin(offset / 9)))
+            attributed = max(0, round(rng.gauss(3.2 * base, 1.15)))
+            partner_rows.append({
+                "day": day, "partner_id": partner_id, "partner_name": name, "capacity": capacity,
+                "active_assignments": min(capacity, max(0, round(capacity * utilisation / 100))),
+                "attributed_requests": attributed,
+                "completed_requests": min(attributed, round(attributed * rng.uniform(0.78, 0.96))),
+                "utilisation_percent": round(utilisation, 2),
+            })
+    with db.write_transaction() as conn:
+        conn.execute(text("""
+            INSERT INTO analytics_demo_daily
+              (day,pincode,issue_type,request_count,completed,cancelled,active,average_response_seconds,average_completion_seconds)
+            VALUES (:day,:pincode,:issue_type,:request_count,:completed,:cancelled,:active,:average_response_seconds,:average_completion_seconds)
+            ON CONFLICT (day,pincode,issue_type) DO NOTHING
+        """), demand_rows)
+        conn.execute(text("""
+            INSERT INTO analytics_demo_partner_daily
+              (day,partner_id,partner_name,capacity,active_assignments,attributed_requests,completed_requests,utilisation_percent)
+            VALUES (:day,:partner_id,:partner_name,:capacity,:active_assignments,:attributed_requests,:completed_requests,:utilisation_percent)
+            ON CONFLICT (day,partner_id) DO NOTHING
+        """), partner_rows)
+    return len(demand_rows) + len(partner_rows)
+
 
 
 if __name__ == "__main__":
