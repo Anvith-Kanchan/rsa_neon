@@ -43,3 +43,29 @@ test("all primary workspaces have matching navigation targets", () => {
     assert.match(html, new RegExp(`id="view-${name}"`));
   }
 });
+
+test("authenticated session gate hides workspaces until a capability session is loaded", () => {
+  assert.match(html, /id="auth-gate"/);
+  assert.match(html, /id="workspace-tabs"[^>]*hidden/);
+  assert.match(html, /id="btn-disconnect"/);
+  assert.match(js, /function refreshSession\(/);
+  assert.match(js, /function applyWorkspaceAccess\(/);
+  assert.match(js, /state\.principal\.workspaces/);
+  assert.match(js, /sessionStorage\.removeItem\("rsa_access_token"\)/);
+});
+
+test("browser requests do not persist credentials or follow API redirects", () => {
+  assert.match(js, /credentials: "same-origin"/);
+  assert.match(js, /cache: "no-store"/);
+  assert.match(js, /redirect: "error"/);
+  assert.doesNotMatch(js, /localStorage\.setItem\(["']rsa_access_token/);
+});
+
+test("customer-facing landing page uses the new premium responsive visual system", () => {
+  assert.match(html, /Every journey deserves/);
+  assert.match(html, /hero-services/);
+  const css = fs.readFileSync(path.join(root, "app/frontend/styles.css"), "utf8");
+  assert.match(css, /prefers-reduced-motion/);
+  assert.match(css, /@media \(max-width:760px\)/);
+  assert.match(css, /--bg: #f3f0e8/);
+});

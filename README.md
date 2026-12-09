@@ -41,7 +41,7 @@ Once running:
 3. Inspect health & operational metrics:
    ```bash
    curl http://localhost:8000/api/v1/health/ready \\
-     -H "Authorization: Bearer $DISPATCHER_API_TOKEN"
+     -H "Authorization: Bearer $ADMIN_API_TOKEN"
    curl http://localhost:8000/api/v1/ops/metrics \\
      -H "Authorization: Bearer $ADMIN_API_TOKEN"
    ```

@@ -9,7 +9,7 @@ Create secret files for the four passwords, migration/API/worker database URLs, 
 Example Redis ACL (use the same password as the Redis URL):
 ```text
 user default off
-user rsa_app on >REPLACE_WITH_RANDOM_REDIS_PASSWORD ~* &* +ping +get +setex +del +incr +zremrangebyscore +zadd +zcard +expire +multi +exec +discard +xgroup +xadd +xread +xreadgroup +xautoclaim +xack +xpending +xinfo +xlen +client
+user rsa_app on >REPLACE_WITH_RANDOM_REDIS_PASSWORD ~* &* +ping +get +setex +del +incr +zremrangebyscore +zadd +zcard +expire +multi +exec +discard +xgroup +xadd +xread +xreadgroup +xautoclaim +xack +xpending +xinfo +xlen +select +client
 ```
 
 Copy `.env.production.example` to `.env.production`, update paths and protect it. Validate/start:

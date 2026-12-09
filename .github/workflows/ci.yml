@@ -2,9 +2,9 @@ name: RSA Neon CI
 
 on:
   push:
-    branches: [master, redis-pgvector, loging-and-monitoring]
+    branches: [master, redis-pgvector, loging-and-monitoring, final-production]
   pull_request:
-    branches: [master, loging-and-monitoring]
+    branches: [master, loging-and-monitoring, final-production]
   workflow_dispatch:
 
 permissions:
@@ -114,6 +114,70 @@ jobs:
       - name: Stop stack
         if: always()
         run: docker compose down --volumes --remove-orphans
+
+  production-compose-validation:
+    name: Production Compose isolation and secret wiring
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Create non-secret placeholder files for configuration validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/rsa-secrets"
+          for name in postgres-bootstrap-password api-db-password worker-db-password migrator-db-password api-database-url migration-database-url worker-database-url redis-url api-tokens.json redis-users.acl redis-password; do
+            printf 'ci-placeholder\n' > "$RUNNER_TEMP/rsa-secrets/$name"
+          done
+          cat >> "$GITHUB_ENV" <<EOF
+          RSA_POSTGRES_BOOTSTRAP_PASSWORD_FILE=$RUNNER_TEMP/rsa-secrets/postgres-bootstrap-password
+          RSA_API_DB_PASSWORD_FILE=$RUNNER_TEMP/rsa-secrets/api-db-password
+          RSA_WORKER_DB_PASSWORD_FILE=$RUNNER_TEMP/rsa-secrets/worker-db-password
+          RSA_MIGRATOR_DB_PASSWORD_FILE=$RUNNER_TEMP/rsa-secrets/migrator-db-password
+          RSA_API_DATABASE_URL_FILE=$RUNNER_TEMP/rsa-secrets/api-database-url
+          RSA_MIGRATION_DATABASE_URL_FILE=$RUNNER_TEMP/rsa-secrets/migration-database-url
+          RSA_WORKER_DATABASE_URL_FILE=$RUNNER_TEMP/rsa-secrets/worker-database-url
+          RSA_REDIS_URL_FILE=$RUNNER_TEMP/rsa-secrets/redis-url
+          RSA_API_TOKENS_JSON_FILE=$RUNNER_TEMP/rsa-secrets/api-tokens.json
+          RSA_REDIS_ACL_FILE=$RUNNER_TEMP/rsa-secrets/redis-users.acl
+          RSA_REDIS_PASSWORD_FILE=$RUNNER_TEMP/rsa-secrets/redis-password
+          EOF
+      - name: Validate merged production Compose configuration
+        run: docker compose -f docker-compose.yml -f docker-compose.production.yml config -q
+      - name: Verify production overlay removes published service ports and isolates databases
+        shell: bash
+        run: |
+          set -euo pipefail
+          config="$(docker compose -f docker-compose.yml -f docker-compose.production.yml config)"
+          ! grep -A8 '^  postgres:' <<<"$config" | grep -q 'published:'
+          ! grep -A8 '^  redis:' <<<"$config" | grep -q 'published:'
+          ! grep -A12 '^  api:' <<<"$config" | grep -q 'published:'
+          grep -q 'rsa_prod_pgdata' <<<"$config"
+          grep -q 'rsa_prod_redisdata' <<<"$config"
+          grep -q 'rsa_api' deploy/postgres/01-create-runtime-roles.sh
+          grep -q 'rsa_worker' deploy/postgres/01-create-runtime-roles.sh
+          grep -q 'rsa_migrator' deploy/postgres/01-create-runtime-roles.sh
+
+  security-static-analysis:
+    name: Dependency and Python security audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install audit tools
+        run: python -m pip install --upgrade pip pip-audit bandit
+      - name: Audit runtime dependencies
+        run: pip-audit -r requirements.txt
+      - name: Audit CI dependencies
+        run: pip-audit -r requirements-ci.txt
+      - name: Scan application and scripts with Bandit
+        run: bandit -r app scripts -ll
 
   windows-compatibility:
     name: Windows Python + Node compatibility
