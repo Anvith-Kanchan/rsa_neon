@@ -31,6 +31,8 @@ GRANT USAGE ON SCHEMA public TO rsa_api_runtime, rsa_worker_runtime;
 GRANT ALL PRIVILEGES ON SCHEMA public TO rsa_migrator;
 CREATE EXTENSION IF NOT EXISTS vector;
 
+ALTER DEFAULT PRIVILEGES FOR ROLE rsa_migrator IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO rsa_api_runtime;
 ALTER ROLE rsa_migrator SET search_path = public;
 ALTER ROLE rsa_api SET search_path = public;
 ALTER ROLE rsa_worker SET search_path = public;

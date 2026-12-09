@@ -330,7 +330,7 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         self.assertEqual(customer.get("/api/v1/analytics/demo").status_code, 403)
 
     def test_production_hides_and_disables_synthetic_analytics(self) -> None:
-        production_settings = replace(self.settings, environment="production")
+        production_settings = replace(self.settings, environment="production", allow_demo_reset=False)
         production_app = create_app(
             settings=production_settings,
             db=self.db,
