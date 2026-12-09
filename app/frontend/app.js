@@ -7,6 +7,7 @@
     dispatcherRequests: [],
     partners: [],
     assistantHistory: [],
+    selectedIncidentIds: [],
     sse: null,
   };
 
@@ -790,8 +791,90 @@
             </div>
             <p>${esc(result.excerpt)}</p>
             <small>${esc(result.similarity_note)} · Similarity ${esc(result.similarity)}</small>
+            ${result.source_type === "INCIDENT" ? `
+              <div class="form-actions">
+                <button type="button" class="btn btn-ghost btn-sm" data-open-incident="${esc(result.source_id)}">Open incident</button>
+                <label class="incident-select"><input type="checkbox" data-compare-incident="${esc(result.source_id)}" /> Select to compare</label>
+              </div>
+            ` : ""}
           </article>
         `).join("")}
+      `;
+      output.querySelectorAll("[data-open-incident]").forEach((button) => {
+        button.addEventListener("click", () => loadIncidentDetail(button.getAttribute("data-open-incident")));
+      });
+      output.querySelectorAll("[data-compare-incident]").forEach((checkbox) => {
+        checkbox.addEventListener("change", () => {
+          const id = checkbox.getAttribute("data-compare-incident");
+          if (checkbox.checked) {
+            if (state.selectedIncidentIds.length >= 4) {
+              checkbox.checked = false;
+              showToast("Compare at most four incidents at a time.", "info");
+              return;
+            }
+            if (!state.selectedIncidentIds.includes(id)) state.selectedIncidentIds.push(id);
+          } else {
+            state.selectedIncidentIds = state.selectedIncidentIds.filter((item) => item !== id);
+          }
+          document.getElementById("btn-compare-incidents").disabled = state.selectedIncidentIds.length < 2;
+        });
+      });
+    } catch (error) {
+      output.innerHTML = `<p class="result-banner err">${esc(error.message)}</p>`;
+    }
+  }
+
+  async function loadIncidentDetail(incidentId) {
+    const output = document.getElementById("incident-detail");
+    output.innerHTML = '<p class="muted">Loading redacted incident detail...</p>';
+    try {
+      const res = await apiRequest(`/api/v1/intelligence/incidents/${encodeURIComponent(incidentId)}`);
+      if (!res.ok) throw new Error(res.data?.error?.message || "Unable to load incident detail.");
+      const incident = res.data.incident;
+      output.innerHTML = `
+        <article class="incident-detail-card">
+          <div class="card-header"><div><h3>${esc(incident.title)}</h3><p class="muted">${esc(incident.incident_id)} · Redacted source record</p></div></div>
+          <p><strong>Symptoms:</strong> ${esc(incident.symptom_context || "No symptom context recorded.")}</p>
+          <p><strong>Resolution:</strong> ${esc(incident.resolution_summary || "No explicit resolution note recorded.")}</p>
+          <p><strong>Summary:</strong></p><pre class="incident-summary">${esc(incident.redacted_summary)}</pre>
+          <p><strong>Lifecycle</strong></p>
+          ${(incident.history || []).map((item) => `<div class="incident-history-row"><strong>${esc(item.previous_status || "CREATED")} → ${esc(item.new_status)}</strong><span class="muted">${esc(formatTime(item.changed_at))}</span></div>`).join("")}
+        </article>
+      `;
+    } catch (error) {
+      output.innerHTML = `<p class="result-banner err">${esc(error.message)}</p>`;
+    }
+  }
+
+  async function compareSelectedIncidents() {
+    const output = document.getElementById("incident-comparison");
+    if (state.selectedIncidentIds.length < 2 || state.selectedIncidentIds.length > 4) {
+      showToast("Select between two and four incidents to compare.", "info");
+      return;
+    }
+    output.innerHTML = '<p class="muted">Comparing redacted incident records...</p>';
+    try {
+      const res = await apiRequest("/api/v1/intelligence/compare", {
+        method: "POST",
+        body: { incident_ids: state.selectedIncidentIds },
+      });
+      if (!res.ok) throw new Error(res.data?.error?.message || "Incident comparison failed.");
+      const result = res.data;
+      const common = Object.entries(result.common_attributes || {});
+      const differences = Object.entries(result.differences || {});
+      output.innerHTML = `
+        <article class="incident-detail-card">
+          <h3>Incident comparison</h3>
+          <p class="muted">${esc(result.comparison_basis)}</p>
+          <h4>Common attributes</h4>
+          ${common.length ? common.map(([key, value]) => `<p><strong>${esc(key.replaceAll("_", " "))}:</strong> ${esc(value)}</p>`).join("") : '<p class="muted">No exact common structured attributes.</p>'}
+          <h4>Differences</h4>
+          ${differences.length ? differences.map(([key, values]) => `<p><strong>${esc(key.replaceAll("_", " "))}:</strong> ${Object.entries(values).map(([id, value]) => `${esc(id)}: ${esc(value)}`).join(" · ")}</p>`).join("") : '<p class="muted">No differences in the compared structured attributes.</p>'}
+          <h4>Shared symptom terms</h4>
+          <p>${(result.shared_symptom_terms || []).length ? result.shared_symptom_terms.map(esc).join(", ") : "No exact shared symptom terms found."}</p>
+          <h4>Compared incidents</h4>
+          ${result.incidents.map((item) => `<p><strong>${esc(item.incident_id)}</strong> · ${esc(item.title)}<br/><span class="muted">${esc(item.resolution_summary || "No explicit resolution note recorded.")}</span></p>`).join("")}
+        </article>
       `;
     } catch (error) {
       output.innerHTML = `<p class="result-banner err">${esc(error.message)}</p>`;
@@ -1027,6 +1110,7 @@
     document.getElementById("search-form").addEventListener("submit", runIntelligenceSearch);
     document.getElementById("ask-form").addEventListener("submit", askIntelligenceAssistant);
     document.getElementById("btn-ingest-kb").addEventListener("click", ingestIntelligenceKnowledge);
+    document.getElementById("btn-compare-incidents").addEventListener("click", compareSelectedIncidents);
     document.getElementById("btn-refresh-analytics").addEventListener("click", loadAnalytics);
     ["analytics-date-from", "analytics-date-to"].forEach((id) => {
       document.getElementById(id).addEventListener("change", loadAnalytics);
