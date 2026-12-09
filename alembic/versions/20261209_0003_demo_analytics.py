@@ -28,7 +28,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("day", "pincode", "issue_type"),
         sa.CheckConstraint("request_count >= 0 AND completed >= 0 AND cancelled >= 0 AND active >= 0"),
         sa.CheckConstraint("completed + cancelled + active = request_count"),
-        sa.CheckConstraint("pincode ~ '^[1-9][0-9]{5}$'"),
+        sa.CheckConstraint("length(pincode) = 6 AND pincode >= '100000' AND pincode <= '999999'"),
         sa.CheckConstraint("issue_type IN ('Battery','Tyre','Towing','Lockout')"),
     )
     op.create_index("idx_analytics_demo_daily_pincode_issue_day", "analytics_demo_daily", ["pincode", "issue_type", "day"])
