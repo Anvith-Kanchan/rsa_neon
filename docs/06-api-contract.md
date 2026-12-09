@@ -50,6 +50,12 @@ The eligible-partner response retains the legacy `request_id` trace identifier a
 Malformed JSON retains the original `VALIDATION_ERROR` identifier. Unhandled application exceptions retain `INTERNAL_SERVER_ERROR`; payload-size failures use `PAYLOAD_TOO_LARGE`.
 
 
+## Incident intelligence details
+
+- `GET /api/v1/intelligence/incidents/{incident_id}` returns a PII-redacted incident summary and status-only lifecycle history.
+- `POST /api/v1/intelligence/compare` accepts two to four distinct incident IDs and returns deterministic structured-field differences and exact shared symptom terms.
+- Both routes require an admin or dispatcher role. Customer contact details, free-text audit notes and actor identifiers are not returned.
+
 ## Operational analytics
 
 The following read-only analytics routes are restricted to the `admin` and `dispatcher` roles:
