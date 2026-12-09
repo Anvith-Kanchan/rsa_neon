@@ -12,6 +12,23 @@ except ImportError:
     pass
 
 
+def _env_value(name: str, default: str = "") -> str:
+    """Read a setting directly or from a mounted *_FILE secret."""
+    file_path = os.getenv(f"{name}_FILE", "").strip()
+    if file_path:
+        from pathlib import Path
+        try:
+            return Path(file_path).read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise ValueError(f"Unable to read secret file configured by {name}_FILE.") from exc
+    return os.getenv(name, default)
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = _env_value(name, "true" if default else "false").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
 def normalize_database_url(url: str) -> str:
     """Ensures PostgreSQL URLs use the psycopg 3 SQLAlchemy dialect."""
     cleaned = url.strip()
@@ -58,6 +75,9 @@ class Settings:
     api_tokens: tuple[dict[str, str], ...]
     embedding_model_revision: str
     log_level: str
+    environment: str
+    enable_hsts: bool
+    api_rate_limit_requests_per_minute: int
 
     @classmethod
     def from_env(
@@ -69,7 +89,10 @@ class Settings:
         embedding_provider_override: str | None = None,
         llm_provider_override: str | None = None,
     ) -> "Settings":
-        raw_db_url = database_url_override or os.getenv(
+        environment = _env_value("APP_ENV", "development").strip().lower()
+        if environment not in {"development", "test", "staging", "production"}:
+            raise ValueError("APP_ENV must be development, test, staging, or production.")
+        raw_db_url = database_url_override or _env_value(
             "DATABASE_URL",
             "postgresql+psycopg://rsa_user:rsa_password@localhost:5432/rsa_neon",
         )
@@ -82,10 +105,14 @@ class Settings:
         allow_reset = (
             allow_demo_reset_override
             if allow_demo_reset_override is not None
-            else os.getenv("ALLOW_DEMO_RESET", "false").lower() in {"1", "true", "yes"}
+            else _env_bool("ALLOW_DEMO_RESET", False)
         )
-        auth_enabled = os.getenv("AUTH_ENABLED", "true").lower() in {"1", "true", "yes"}
-        token_payload = os.getenv("API_TOKENS_JSON", "").strip()
+        auth_enabled = _env_bool("AUTH_ENABLED", True)
+        if environment == "production" and not auth_enabled:
+            raise ValueError("AUTH_ENABLED cannot be disabled when APP_ENV=production.")
+        if environment == "production" and allow_reset:
+            raise ValueError("ALLOW_DEMO_RESET must be false when APP_ENV=production.")
+        token_payload = _env_value("API_TOKENS_JSON", "").strip()
         try:
             decoded_tokens = json.loads(token_payload) if token_payload else {"tokens": []}
         except json.JSONDecodeError as exc:
@@ -93,23 +120,61 @@ class Settings:
         raw_tokens = decoded_tokens.get("tokens", []) if isinstance(decoded_tokens, dict) else None
         if not isinstance(raw_tokens, list):
             raise ValueError("API_TOKENS_JSON must be an object containing a tokens array.")
+        from datetime import datetime, timezone, timedelta
         api_tokens: list[dict[str, str]] = []
         seen_tokens: set[str] = set()
+        seen_token_ids: set[str] = set()
         for item in raw_tokens:
             if not isinstance(item, dict):
                 raise ValueError("Each API token entry must be a JSON object.")
             token = str(item.get("token", ""))
+            token_hash = str(item.get("token_hash", "")).lower()
             role = str(item.get("role", "")).lower()
             subject = str(item.get("subject", "")).strip()
             policy_id = str(item.get("policy_id", "")).strip().upper()
-            if len(token) < 32 or role not in {"admin", "dispatcher", "customer"} or not subject:
-                raise ValueError("API tokens require a 32+ character token, valid role, and subject.")
+            token_id = str(item.get("token_id", "")).strip()
+            expires_at = str(item.get("expires_at", "")).strip()
+            if role not in {"admin", "dispatcher", "customer"} or not subject:
+                raise ValueError("API token entries require a valid role and subject.")
+            if environment == "production" and not re.fullmatch(r"[0-9a-f]{64}", token_hash):
+                raise ValueError("Production API_TOKENS_JSON must store SHA-256 token_hash values, never plaintext tokens.")
+            if token_hash:
+                if not re.fullmatch(r"[0-9a-f]{64}", token_hash):
+                    raise ValueError("token_hash must be a 64-character SHA-256 hexadecimal digest.")
+                registry_key = token_hash
+            else:
+                if environment == "production" or len(token) < 32:
+                    raise ValueError("API tokens must be 32+ characters; plaintext tokens are allowed only outside production.")
+                registry_key = token
             if role == "customer" and not policy_id:
                 raise ValueError("Customer API tokens must include a policy_id.")
-            if token in seen_tokens:
+            if environment == "production":
+                if not re.fullmatch(r"[A-Za-z0-9._-]{8,64}", token_id):
+                    raise ValueError("Production API tokens require a unique token_id.")
+                try:
+                    expiry = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+                except ValueError as exc:
+                    raise ValueError("Production API tokens require an ISO-8601 expires_at value.") from exc
+                if expiry.tzinfo is None or expiry <= datetime.now(timezone.utc):
+                    raise ValueError("Production API token expiry must be a future timezone-aware timestamp.")
+                if expiry > datetime.now(timezone.utc) + timedelta(days=90):
+                    raise ValueError("Production API tokens cannot expire more than 90 days in the future.")
+            if registry_key in seen_tokens:
                 raise ValueError("Duplicate API token configured.")
-            seen_tokens.add(token)
-            api_tokens.append({"token": token, "role": role, "subject": subject, "policy_id": policy_id})
+            seen_tokens.add(registry_key)
+            if token_id:
+                if token_id in seen_token_ids:
+                    raise ValueError("Duplicate API token_id configured.")
+                seen_token_ids.add(token_id)
+            api_tokens.append({
+                "token": token if not token_hash else "",
+                "token_hash": token_hash,
+                "token_id": token_id or ("legacy-" + str(len(api_tokens) + 1)),
+                "role": role,
+                "subject": subject,
+                "policy_id": policy_id,
+                "expires_at": expires_at,
+            })
         embedding_dimensions = int(os.getenv("EMBEDDING_DIMENSIONS", "384"))
         if embedding_dimensions != 384:
             raise ValueError("This Alembic schema is fixed at vector(384). Changing EMBEDDING_DIMENSIONS requires a dedicated schema migration and reindex.")
@@ -148,11 +213,11 @@ class Settings:
             embedding_provider=embedding_provider_name,
             embedding_model=os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"),
             embedding_dimensions=int(os.getenv("EMBEDDING_DIMENSIONS", "384")),
-            embedding_api_key=os.getenv("EMBEDDING_API_KEY", ""),
+            embedding_api_key=_env_value("EMBEDDING_API_KEY", ""),
             embedding_api_base_url=os.getenv("EMBEDDING_API_BASE_URL", "https://api.openai.com/v1"),
             llm_provider=(llm_provider_override or os.getenv("LLM_PROVIDER", "none")).strip().lower(),
             llm_model=os.getenv("LLM_MODEL", "gpt-4o-mini"),
-            llm_api_key=os.getenv("LLM_API_KEY", ""),
+            llm_api_key=_env_value("LLM_API_KEY", ""),
             llm_api_base_url=os.getenv("LLM_API_BASE_URL", "https://api.openai.com/v1"),
             llm_timeout_seconds=int(os.getenv("LLM_TIMEOUT_SECONDS", "20")),
             rag_min_similarity=float(os.getenv("RAG_MIN_SIMILARITY", "0.25")),
@@ -160,5 +225,8 @@ class Settings:
             auth_enabled=auth_enabled,
             api_tokens=tuple(api_tokens),
             embedding_model_revision=embedding_model_revision,
-            log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
+            log_level=_env_value("LOG_LEVEL", "INFO").upper(),
+            environment=environment,
+            enable_hsts=_env_bool("ENABLE_HSTS", environment == "production"),
+            api_rate_limit_requests_per_minute=int(_env_value("API_RATE_LIMIT_REQUESTS_PER_MINUTE", "240")),
         )
