@@ -856,6 +856,7 @@
     const controller = new AbortController();
     state.sse = { close: () => controller.abort() };
     let lastEventId = "$";
+    let reconnectAttempt = 0;
     const refreshTypes = new Set([
       "REQUEST_CREATED", "PARTNER_ASSIGNED", "REQUEST_EN_ROUTE",
       "PARTNER_ARRIVED", "REQUEST_COMPLETED", "REQUEST_CANCELLED",
@@ -884,6 +885,7 @@
           let buffer = "";
           pill.textContent = "SSE: Live";
           pill.className = "health-pill ok";
+          reconnectAttempt = 0;
 
           while (!controller.signal.aborted) {
             const { value, done } = await reader.read();
@@ -898,9 +900,21 @@
               if (idLine) lastEventId = idLine.slice(3).trim();
               const eventLine = lines.find((line) => line.startsWith("event:"));
               const eventType = eventLine ? eventLine.slice(6).trim() : "message";
+              const dataLine = lines.find((line) => line.startsWith("data:"));
+              let eventData = {};
+              if (dataLine) {
+                try { eventData = JSON.parse(dataLine.slice(5).trim()); } catch { eventData = {}; }
+              }
+              pill.title = `Last stream frame: ${new Date().toLocaleTimeString()}`;
               if (eventType === "degraded") {
                 pill.textContent = "SSE: Redis Degraded";
                 pill.className = "health-pill err";
+              } else if (eventType === "replay_gap") {
+                pill.textContent = "SSE: Resynchronising";
+                pill.className = "health-pill err";
+                if (eventData.oldest_available_id) lastEventId = eventData.oldest_available_id;
+                Promise.all([loadCustomerRequests(), loadDispatcherData()])
+                  .catch((error) => showToast(`Replay recovery failed: ${error.message}`, "err"));
               } else if (refreshTypes.has(eventType)) {
                 Promise.all([loadCustomerRequests(), loadDispatcherData()])
                   .catch((error) => showToast(`Live refresh failed: ${error.message}`, "err"));
@@ -912,7 +926,10 @@
           if (controller.signal.aborted) return;
           pill.textContent = "SSE: Reconnecting...";
           pill.className = "health-pill err";
-          await new Promise((resolve) => window.setTimeout(resolve, 2500));
+          const baseDelay = Math.min(30000, 1000 * (2 ** Math.min(reconnectAttempt, 5)));
+          reconnectAttempt += 1;
+          const jitter = Math.floor(Math.random() * Math.max(1, Math.round(baseDelay * 0.2)));
+          await new Promise((resolve) => window.setTimeout(resolve, baseDelay + jitter));
         }
       }
     }
