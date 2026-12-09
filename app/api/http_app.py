@@ -397,6 +397,7 @@ class RoadsideAssistWSGIApp:
             request_id,
             include_ineligible=include_ineligible,
         )
+        result["assistance_request_id"] = result.get("request_id", request_id.strip().upper())
         return self._json_response(result)
 
     def assign_partner(self, request: Request, request_id: str) -> Response:

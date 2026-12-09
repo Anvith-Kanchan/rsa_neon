@@ -716,7 +716,8 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         result = response.get_json()
-        self.assertEqual(result["request_id"], request_id)
+        self.assertEqual(result["assistance_request_id"], request_id)
+        self.assertEqual(result["request_id"], response.headers["X-Request-ID"])
         self.assertEqual(result["request_status"], "OPEN")
         self.assertTrue(result["can_assign"])
         self.assertEqual(
