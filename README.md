@@ -8,6 +8,7 @@
 - **Redis Ephemeral Layer (Non-Authoritative):** Powers short-TTL read caching, sliding-window rate limiting, Redis Streams transport, and Server-Sent Events (`/api/v1/events/stream`). If Redis is down, core transactional APIs remain 100% operational.
 - **AI Operational Intelligence (PostgreSQL + pgvector):** Hybrid semantic search (`POST /api/v1/intelligence/search`) combining cosine similarity over `knowledge_chunks` with authoritative relational SQL filters, automatic PII redaction for completed incidents, and grounded RAG (`POST /api/v1/intelligence/ask`) with inline citations and extractive fallback when no external LLM key is configured.
 - **Customer & Dispatcher Console:** Includes idempotent request intake, customer request history and cancellation, filtered dispatch queues, partner eligibility explanations, status transitions, audit history, and live capacity.
+- **Demand Analytics:** Authenticated PostgreSQL-backed demand trends, pincode and issue breakdowns, partner current occupancy, demand-versus-coverage checks, and a documented 28-day moving-average forecast baseline with explicit insufficient-data handling.
 
 ## Quick Start (Docker Compose)
 
@@ -103,4 +104,10 @@ See `docs/` for complete architectural, operational, security, and scalability d
 - `docs/09-testing-and-evaluation.md`
 - `docs/10-scalability-and-evolution.md`
 - `docs/11-authentication-and-release-hardening.md`
+- `docs/LIVE_DISPATCH_CENTRE.md`
+- `docs/INCIDENT_EXPLORER.md`
+- `docs/OPERATIONS_ASSISTANT.md`
+- `docs/DEMAND_ANALYTICS.md`
+- `docs/REALTIME_EVENT_DELIVERY.md`
+- `docs/TESTING_AND_DEMO.md`
 - `docs/DECISIONS.md`
