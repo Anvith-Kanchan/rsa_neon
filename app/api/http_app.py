@@ -392,8 +392,10 @@ class RoadsideAssistWSGIApp:
             "subject": principal.subject,
             "role": principal.role,
             "token_id": principal.token_id,
+            "policy_id": principal.policy_id,
             "workspaces": workspaces,
             "demo_reset_enabled": self.settings.allow_demo_reset and principal.role == "admin",
+            "demo_tools_enabled": self.settings.environment in {"development", "test"} and principal.role == "admin",
         })
 
     def ops_metrics(self, _request: Request) -> Response:

@@ -1010,6 +1010,12 @@
   function connectSSE() {
     const pill = document.getElementById("sse-pill");
     if (state.sse) state.sse.close();
+    if (!state.principal || !["admin", "dispatcher"].includes(state.principal.role)) {
+      state.sse = null;
+      pill.hidden = true;
+      return;
+    }
+    pill.hidden = false;
     const accessToken = sessionStorage.getItem("rsa_access_token");
     if (!accessToken) {
       pill.textContent = "SSE: Add access token";

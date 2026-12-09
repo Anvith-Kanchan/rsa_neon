@@ -112,6 +112,10 @@ class Settings:
             raise ValueError("AUTH_ENABLED cannot be disabled when APP_ENV=production.")
         if environment == "production" and allow_reset:
             raise ValueError("ALLOW_DEMO_RESET must be false when APP_ENV=production.")
+        if environment == "production":
+            for secret_name in ("DATABASE_URL", "REDIS_URL", "API_TOKENS_JSON"):
+                if not os.getenv(secret_name) and not os.getenv(f"{secret_name}_FILE"):
+                    raise ValueError(f"{secret_name} or {secret_name}_FILE must be configured in production.")
         token_payload = _env_value("API_TOKENS_JSON", "").strip()
         try:
             decoded_tokens = json.loads(token_payload) if token_payload else {"tokens": []}
@@ -175,6 +179,8 @@ class Settings:
                 "policy_id": policy_id,
                 "expires_at": expires_at,
             })
+        if environment == "production" and not any(token["role"] == "admin" for token in api_tokens):
+            raise ValueError("Production API_TOKENS_JSON must contain at least one admin token.")
         embedding_dimensions = int(os.getenv("EMBEDDING_DIMENSIONS", "384"))
         if embedding_dimensions != 384:
             raise ValueError("This Alembic schema is fixed at vector(384). Changing EMBEDDING_DIMENSIONS requires a dedicated schema migration and reindex.")
@@ -198,7 +204,7 @@ class Settings:
             db_pool_size=int(os.getenv("DB_POOL_SIZE", "10")),
             db_max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "20")),
             db_pool_timeout=int(os.getenv("DB_POOL_TIMEOUT", "30")),
-            redis_url=redis_url_override or os.getenv("REDIS_URL", "redis://localhost:6379/0"),
+            redis_url=redis_url_override or _env_value("REDIS_URL", "redis://localhost:6379/0"),
             redis_event_stream=os.getenv("REDIS_EVENT_STREAM", "rsa:events:v1"),
             redis_dlq_stream=os.getenv("REDIS_DLQ_STREAM", "rsa:events:dlq"),
             redis_consumer_group=os.getenv("REDIS_CONSUMER_GROUP", "rsa-intelligence-workers"),
