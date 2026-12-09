@@ -82,7 +82,11 @@ class LocalSentenceTransformerProvider(EmbeddingProvider):
         if self._model is not None:
             return self._model
         from sentence_transformers import SentenceTransformer
-        self._model = SentenceTransformer(self._model_id, revision=self.revision)
+        self._model = SentenceTransformer(
+            self._model_id,
+            revision=self.revision,
+            trust_remote_code=False,
+        )
         return self._model
 
     def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:

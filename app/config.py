@@ -147,7 +147,7 @@ class Settings:
             if role not in {"admin", "dispatcher", "customer"} or not subject:
                 raise ValueError("API token entries require a valid role and subject.")
             if environment == "production" and token:
-                raise ValueError("Production API token entries must omit plaintext token fields.")
+                raise ValueError("Production API_TOKENS_JSON must contain SHA-256 token_hash entries and omit plaintext token fields.")
             if environment == "production" and not re.fullmatch(r"[0-9a-f]{64}", token_hash):
                 raise ValueError("Production API_TOKENS_JSON must store SHA-256 token_hash values, never plaintext tokens.")
             if token_hash:

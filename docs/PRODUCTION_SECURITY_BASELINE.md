@@ -39,3 +39,8 @@ PostgreSQL remains authoritative; Redis is cache/stream/rate-limit only. Product
 
 ## Deployment prerequisites
 Put the app behind a TLS reverse proxy/WAF. Restrict egress to configured providers. Use managed secrets, DB encryption-at-rest, backups/PITR, restore drills, centralized redacted logs, alert routing and incident response. Run external DAST/API authorization tests and ASVS review on the actual deployment. This repo cannot itself supply your WAF, certificate lifecycle, managed secret store, backups or independent penetration test.
+
+
+## Embedding model supply-chain safeguards
+
+The runtime dependency floor is `sentence-transformers>=6.3.0,<7.0`. The 6.3 release line requires Transformers 5.x, removing the earlier vulnerable 3.x/4.x resolution from the runtime dependency graph. The local encoder always passes `trust_remote_code=False` and the model revision remains pinned to an immutable commit. Do not change either safeguard to load an arbitrary model repository or writable model directory.
