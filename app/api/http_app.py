@@ -574,7 +574,7 @@ class RoadsideAssistWSGIApp:
         event_iterator = _SSEConnectionIterator(
             self._iter_sse_events(last_id, max_events_int), self._sse_slots
         )
-        return Response(
+        response = Response(
             event_iterator,
             status=200,
             mimetype="text/event-stream",
@@ -584,6 +584,8 @@ class RoadsideAssistWSGIApp:
                 "X-Accel-Buffering": "no",
             },
         )
+        response.call_on_close(event_iterator.close)
+        return response
 
     def intelligence_search(self, request: Request) -> Response:
         self._enforce_rate_limit(request, "intelligence")

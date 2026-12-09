@@ -113,6 +113,7 @@ def reset_to_seed_data(db: Database, *, clear_knowledge_incidents: bool = True) 
         conn.execute(text("DELETE FROM service_partners"))
         conn.execute(text("DELETE FROM policies"))
         _upsert_seed_records(conn)
+    ensure_demo_analytics_data(db)
 
 
 # Deterministic synthetic analytics rows live in dedicated demo tables, never in dispatch records.
@@ -125,6 +126,10 @@ def ensure_demo_analytics_data(db: Database, *, days: int = 180) -> int:
     start = today - timedelta(days=days - 1)
     pincodes = {"560102": 1.10, "560103": 0.88, "560034": 1.22, "560095": 0.76}
     issues = {"Battery": 2.5, "Tyre": 1.9, "Towing": 0.85, "Lockout": 0.72}
+    with db.read_connection() as conn:
+        existing = conn.execute(text("SELECT COUNT(*), MAX(day) FROM analytics_demo_daily")).one()
+    if int(existing[0] or 0) >= days * len(pincodes) * len(issues) and existing[1] >= today:
+        return 0
     partners = [
         ("P-01", "HSR Rapid Recovery", 1, 0.62),
         ("P-02", "Koramangala RoadCare Fleet", 2, 0.71),
