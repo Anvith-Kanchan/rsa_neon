@@ -46,6 +46,38 @@ _SSE_STREAM_ID_RE = re.compile(r"^(?:\$|[0-9]+-[0-9]+)$")
 MAX_SSE_CONNECTIONS_PER_WORKER = 12
 
 
+class _SSEConnectionIterator:
+    """Own one SSE slot even when a client disconnects before its first frame."""
+
+    def __init__(self, iterator: Iterator[str], slots: threading.BoundedSemaphore) -> None:
+        self._iterator = iterator
+        self._slots = slots
+        self._closed = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self) -> str:
+        if self._closed:
+            raise StopIteration
+        try:
+            return next(self._iterator)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            close = getattr(self._iterator, "close", None)
+            if callable(close):
+                close()
+        finally:
+            self._slots.release()
+
+
 def _format_pydantic_error(exc: ValidationError) -> ValidationAppError:
     field_errors = []
     for err in exc.errors():
@@ -539,14 +571,11 @@ class RoadsideAssistWSGIApp:
                 headers={"Retry-After": "5"},
             )
 
-        def event_generator() -> Iterator[str]:
-            try:
-                yield from self._iter_sse_events(last_id, max_events_int)
-            finally:
-                self._sse_slots.release()
-
+        event_iterator = _SSEConnectionIterator(
+            self._iter_sse_events(last_id, max_events_int), self._sse_slots
+        )
         return Response(
-            event_generator(),
+            event_iterator,
             status=200,
             mimetype="text/event-stream",
             headers={

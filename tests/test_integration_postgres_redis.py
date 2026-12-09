@@ -161,6 +161,42 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         self.assertTrue(self.app._sse_slots.acquire(blocking=False))
         self.app._sse_slots.release()
 
+    def test_sse_slow_clients_hold_bounded_slots_and_disconnects_release_them(self) -> None:
+        early = self.client.get("/api/v1/events/stream", buffered=False)
+        self.assertEqual(early.status_code, 200)
+        early.close()
+        self.assertTrue(self.app._sse_slots.acquire(blocking=False))
+        self.app._sse_slots.release()
+
+        open_responses = []
+        try:
+            for _ in range(12):
+                response = self.client.get("/api/v1/events/stream", buffered=False)
+                self.assertEqual(response.status_code, 200)
+                next(iter(response.response))
+                open_responses.append(response)
+            overloaded = self.client.get("/api/v1/events/stream", buffered=False)
+            self.assertEqual(overloaded.status_code, 503)
+            self.assertEqual(overloaded.headers["Retry-After"], "5")
+            open_responses[0].close()
+            recovered = self.client.get("/api/v1/events/stream", buffered=False)
+            self.assertEqual(recovered.status_code, 200)
+            recovered.close()
+        finally:
+            for response in open_responses:
+                response.close()
+
+    def test_concurrent_demo_analytics_reads_remain_available(self) -> None:
+        def read_dashboard(_index: int) -> int:
+            response = self._client_for_role("admin").get("/api/v1/analytics/demo")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.get_json()["source"], "synthetic_demo")
+            return response.status_code
+
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            statuses = list(pool.map(read_dashboard, range(24)))
+        self.assertEqual(statuses, [200] * 24)
+
     def test_knowledge_source_detail_returns_exact_indexed_chunks(self) -> None:
         text_value = "Approved lockout SOP: verify customer identity before dispatch."
         vector = self.embedder.embed_texts([f"Lockout procedure\\n{text_value}"])[0]
