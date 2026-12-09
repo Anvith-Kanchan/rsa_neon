@@ -54,6 +54,7 @@ Malformed JSON retains the original `VALIDATION_ERROR` identifier. Unhandled app
 
 - `GET /api/v1/intelligence/incidents/{incident_id}` returns a PII-redacted incident summary and status-only lifecycle history.
 - `POST /api/v1/intelligence/compare` accepts two to four distinct incident IDs and returns deterministic structured-field differences and exact shared symptom terms.
+- `GET /api/v1/intelligence/sources/{source_id}?source_type=SOP|TROUBLESHOOTING|GUIDELINE` returns exact indexed operational-document chunks for citation inspection.
 - Both routes require an admin or dispatcher role. Customer contact details, free-text audit notes and actor identifiers are not returned.
 
 ## Operational analytics
