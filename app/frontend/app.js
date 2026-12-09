@@ -1048,10 +1048,14 @@
                 pill.textContent = "SSE: Resynchronising";
                 pill.className = "health-pill err";
                 if (eventData.oldest_available_id) lastEventId = eventData.oldest_available_id;
-                Promise.all([loadCustomerRequests(), loadDispatcherData()])
+                const refreshes = [loadCustomerRequests(), loadDispatcherData()];
+                if (state.activeTab === "analytics") refreshes.push(loadAnalytics());
+                Promise.all(refreshes)
                   .catch((error) => showToast(`Replay recovery failed: ${error.message}`, "err"));
               } else if (refreshTypes.has(eventType)) {
-                Promise.all([loadCustomerRequests(), loadDispatcherData()])
+                const refreshes = [loadCustomerRequests(), loadDispatcherData()];
+                if (state.activeTab === "analytics") refreshes.push(loadAnalytics());
+                Promise.all(refreshes)
                   .catch((error) => showToast(`Live refresh failed: ${error.message}`, "err"));
               }
             }
