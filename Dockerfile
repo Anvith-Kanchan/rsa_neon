@@ -9,13 +9,17 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     libpq-dev \
+    passwd \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /app/requirements.txt
 RUN pip install --upgrade pip && pip install -r /app/requirements.txt
 
-COPY . /app
+RUN useradd --create-home --uid 10001 appuser
+COPY --chown=appuser:appuser . /app
+USER appuser
+ENV HF_HOME=/home/appuser/.cache/huggingface
 
 EXPOSE 8000
 

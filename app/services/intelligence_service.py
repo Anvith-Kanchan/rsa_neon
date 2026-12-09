@@ -149,6 +149,7 @@ class IntelligenceService:
             matches = self.knowledge_repo.hybrid_search(
                 conn,
                 query_embedding=query_vec,
+                embedding_model=self.embedding_provider.model_name,
                 issue_type=f.issue_type.value if f.issue_type else None,
                 pincode=f.pincode,
                 status=f.status.value if f.status else None,
@@ -205,6 +206,7 @@ class IntelligenceService:
             matches = self.knowledge_repo.hybrid_search(
                 conn,
                 query_embedding=query_vec,
+                embedding_model=self.embedding_provider.model_name,
                 issue_type=effective_issue_type,
                 pincode=payload.filters.pincode,
                 status=payload.filters.status.value if payload.filters.status else None,

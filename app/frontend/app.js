@@ -57,6 +57,8 @@
 
   async function apiRequest(path, options = {}) {
     const headers = { ...(options.headers || {}) };
+    const accessToken = sessionStorage.getItem("rsa_access_token");
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
     if (options.body !== undefined) {
       headers["Content-Type"] = "application/json";
     }
@@ -771,30 +773,77 @@
   function connectSSE() {
     const pill = document.getElementById("sse-pill");
     if (state.sse) state.sse.close();
-    const events = new EventSource("/api/v1/events/stream");
-    state.sse = events;
-    events.addEventListener("connected", () => {
-      pill.textContent = "SSE: Live";
-      pill.className = "health-pill ok";
-    });
-    events.addEventListener("degraded", () => {
-      pill.textContent = "SSE: Redis Degraded";
-      pill.className = "health-pill err";
-    });
-    const refresh = () => Promise.all([loadCustomerRequests(), loadDispatcherData()])
-      .catch((error) => showToast(`Live refresh failed: ${error.message}`, "err"));
-    [
-      "REQUEST_CREATED",
-      "PARTNER_ASSIGNED",
-      "REQUEST_EN_ROUTE",
-      "PARTNER_ARRIVED",
-      "REQUEST_COMPLETED",
-      "REQUEST_CANCELLED",
-    ].forEach((eventType) => events.addEventListener(eventType, refresh));
-    events.onerror = () => {
-      pill.textContent = "SSE: Reconnecting...";
-      pill.className = "health-pill err";
-    };
+    const accessToken = sessionStorage.getItem("rsa_access_token");
+    if (!accessToken) {
+      pill.textContent = "SSE: Add access token";
+      pill.className = "health-pill";
+      return;
+    }
+
+    const controller = new AbortController();
+    state.sse = { close: () => controller.abort() };
+    let lastEventId = "$";
+    const refreshTypes = new Set([
+      "REQUEST_CREATED", "PARTNER_ASSIGNED", "REQUEST_EN_ROUTE",
+      "PARTNER_ARRIVED", "REQUEST_COMPLETED", "REQUEST_CANCELLED",
+    ]);
+
+    async function consume() {
+      while (!controller.signal.aborted) {
+        try {
+          const response = await fetch("/api/v1/events/stream", {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Last-Event-ID": lastEventId,
+            },
+            signal: controller.signal,
+          });
+          if (response.status === 401 || response.status === 403) {
+            pill.textContent = "SSE: Dispatcher token required";
+            pill.className = "health-pill";
+            return;
+          }
+          if (!response.ok || !response.body) {
+            throw new Error(`Event stream returned HTTP ${response.status}.`);
+          }
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          pill.textContent = "SSE: Live";
+          pill.className = "health-pill ok";
+
+          while (!controller.signal.aborted) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let boundary;
+            while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+              const frame = buffer.slice(0, boundary);
+              buffer = buffer.slice(boundary + 2);
+              const lines = frame.split("\n");
+              const idLine = lines.find((line) => line.startsWith("id:"));
+              if (idLine) lastEventId = idLine.slice(3).trim();
+              const eventLine = lines.find((line) => line.startsWith("event:"));
+              const eventType = eventLine ? eventLine.slice(6).trim() : "message";
+              if (eventType === "degraded") {
+                pill.textContent = "SSE: Redis Degraded";
+                pill.className = "health-pill err";
+              } else if (refreshTypes.has(eventType)) {
+                Promise.all([loadCustomerRequests(), loadDispatcherData()])
+                  .catch((error) => showToast(`Live refresh failed: ${error.message}`, "err"));
+              }
+            }
+          }
+          if (!controller.signal.aborted) throw new Error("Event stream closed; reconnecting.");
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          pill.textContent = "SSE: Reconnecting...";
+          pill.className = "health-pill err";
+          await new Promise((resolve) => window.setTimeout(resolve, 2500));
+        }
+      }
+    }
+    consume();
   }
 
   function bindEvents() {
@@ -803,6 +852,22 @@
     });
 
     document.getElementById("btn-reset-demo").addEventListener("click", resetDemoData);
+
+    const tokenInput = document.getElementById("access-token");
+    tokenInput.value = sessionStorage.getItem("rsa_access_token") || "";
+    document.getElementById("btn-save-token").addEventListener("click", async () => {
+      const token = tokenInput.value.trim();
+      if (!token) {
+        sessionStorage.removeItem("rsa_access_token");
+        showToast("Access token cleared from this browser session.", "info");
+      } else {
+        sessionStorage.setItem("rsa_access_token", token);
+        showToast("Access token saved for this browser session.", "ok");
+      }
+      await checkHealth();
+      await Promise.allSettled([loadCustomerRequests(), loadDispatcherData()]);
+      connectSSE();
+    });
 
     document.getElementById("btn-new-key").addEventListener("click", () => {
       document.getElementById("input-idempotency-key").value = generateKey();

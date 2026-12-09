@@ -16,3 +16,8 @@ Publishing directly to Redis during an HTTP request creates dual-write anomalies
 4. On `REQUEST_COMPLETED`, builds a PII-redacted incident summary, embeds it, and upserts chunks into `knowledge_chunks`.
 5. Invalidates relevant Redis caches, records `(event_id, consumer_name)` in `processed_events`, and calls `XACK`.
 6. If a message fails repeatedly beyond `WORKER_MAX_RETRIES`, copies it with error metadata to `rsa:events:dlq` and `XACK`s it from the primary PEL.
+
+
+## Publisher leases and transaction boundaries
+
+The publisher claims due rows with `FOR UPDATE SKIP LOCKED`, assigns a short lease, and commits the claim transaction before any Redis network I/O. Publishing and marking success/failure occur outside the claim transaction, with each result recorded in a short PostgreSQL transaction guarded by the lease owner. A crashed publisher leaves an expiring lease for another worker to recover. A publish-success/DB-ack crash can still produce duplicate stream entries; consumers must remain idempotent using the stable outbox event ID.

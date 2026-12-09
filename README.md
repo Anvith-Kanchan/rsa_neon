@@ -1,6 +1,6 @@
 # ACKO Roadside Assistance Neon — Production Architecture (PostgreSQL + pgvector + Redis)
 
-**ACKO Roadside Assistance Neon** is a production-grade roadside assistance dispatch, real-time event streaming, and AI operational intelligence platform.
+**ACKO Roadside Assistance Neon** is a production-oriented roadside assistance dispatch, real-time event streaming, and AI operational intelligence platform.
 
 ## Core Architecture
 - **Authoritative Relational Store (PostgreSQL 16):** Stores policies, partners, requests, status audit history, idempotency keys, transactional outbox (`event_outbox`), and consumer deduplication (`processed_events`) with strict constraints, row locks (`FOR UPDATE`), advisory locks (`pg_advisory_xact_lock`), and Alembic migrations.
@@ -10,21 +10,39 @@
 - **Customer & Dispatcher Console:** Includes idempotent request intake, customer request history and cancellation, filtered dispatch queues, partner eligibility explanations, status transitions, audit history, and live capacity.
 
 ## Quick Start (Docker Compose)
-```bash
-cp .env.example .env
-docker compose up --build
-```
+
+1. Copy the environment template and generate role-scoped API credentials:
+
+   ```bash
+   cp .env.example .env
+   python scripts/generate_api_tokens.py
+   ```
+
+   Paste the generated JSON into the single-line `API_TOKENS_JSON` setting in `.env`. The generator prints high-entropy admin, dispatcher, and customer tokens. Keep `.env` private and never commit it.
+
+2. Start the stack:
+
+   ```bash
+   docker compose up --build -d
+   ```
+
+3. Open `http://localhost:8000/` and paste the appropriate access token into the API access token field. Tokens are kept in the current browser session only.
+
+For local development without authentication, set `AUTH_ENABLED=false` only on a local machine bound to `127.0.0.1`. Never disable authentication on a network-accessible deployment.
 Once running:
 1. Open the Operator & Customer Console at `http://localhost:8000/`.
 2. Use the Customer Portal and Dispatcher Console for request intake and operations; the AI Ops Intelligence tab provides search and grounded assistance.
 3. Sync operational SOPs into `pgvector`:
    ```bash
-   curl -X POST http://localhost:8000/api/v1/intelligence/ingest
+   curl -X POST http://localhost:8000/api/v1/intelligence/ingest \\
+     -H "Authorization: Bearer $ADMIN_API_TOKEN"
    ```
 3. Inspect health & operational metrics:
    ```bash
-   curl http://localhost:8000/api/v1/health/ready
-   curl http://localhost:8000/api/v1/ops/metrics
+   curl http://localhost:8000/api/v1/health/ready \\
+     -H "Authorization: Bearer $DISPATCHER_API_TOKEN"
+   curl http://localhost:8000/api/v1/ops/metrics \\
+     -H "Authorization: Bearer $ADMIN_API_TOKEN"
    ```
 
 ## Local Development Without Docker
@@ -33,6 +51,7 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 export DATABASE_URL=postgresql+psycopg://rsa_user:rsa_password@localhost:5432/rsa_neon
 export REDIS_URL=redis://localhost:6379/0
+python scripts/generate_api_tokens.py  # copy generated JSON into API_TOKENS_JSON in .env
 alembic upgrade head
 python -m app.seed
 python scripts/ingest_knowledge.py
@@ -66,6 +85,9 @@ python -m unittest discover -s tests -p "test_*.py"
 
 # Retrieval quality benchmark (Precision@3, Recall@3, MRR)
 python scripts/evaluate_retrieval.py --k 3
+
+# Compare exact pgvector search with approximate HNSW search and report recall@k
+python scripts/benchmark_pgvector.py --samples 30 --k 5 --ef-search 80
 ```
 
 ## Documentation Index
@@ -80,4 +102,5 @@ See `docs/` for complete architectural, operational, security, and scalability d
 - `docs/08-operations-runbook.md`
 - `docs/09-testing-and-evaluation.md`
 - `docs/10-scalability-and-evolution.md`
+- `docs/11-authentication-and-release-hardening.md`
 - `docs/DECISIONS.md`

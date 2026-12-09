@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 
@@ -52,6 +53,9 @@ class Settings:
     llm_timeout_seconds: int
     rag_min_similarity: float
     allow_demo_reset: bool
+    auth_enabled: bool
+    api_tokens: tuple[dict[str, str], ...]
+    embedding_model_revision: str
     log_level: str
 
     @classmethod
@@ -77,8 +81,37 @@ class Settings:
         allow_reset = (
             allow_demo_reset_override
             if allow_demo_reset_override is not None
-            else os.getenv("ALLOW_DEMO_RESET", "true").lower() in {"1", "true", "yes"}
+            else os.getenv("ALLOW_DEMO_RESET", "false").lower() in {"1", "true", "yes"}
         )
+        auth_enabled = os.getenv("AUTH_ENABLED", "true").lower() in {"1", "true", "yes"}
+        token_payload = os.getenv("API_TOKENS_JSON", "").strip()
+        try:
+            decoded_tokens = json.loads(token_payload) if token_payload else {"tokens": []}
+        except json.JSONDecodeError as exc:
+            raise ValueError("API_TOKENS_JSON must contain valid JSON.") from exc
+        raw_tokens = decoded_tokens.get("tokens", []) if isinstance(decoded_tokens, dict) else None
+        if not isinstance(raw_tokens, list):
+            raise ValueError("API_TOKENS_JSON must be an object containing a tokens array.")
+        api_tokens: list[dict[str, str]] = []
+        seen_tokens: set[str] = set()
+        for item in raw_tokens:
+            if not isinstance(item, dict):
+                raise ValueError("Each API token entry must be a JSON object.")
+            token = str(item.get("token", ""))
+            role = str(item.get("role", "")).lower()
+            subject = str(item.get("subject", "")).strip()
+            policy_id = str(item.get("policy_id", "")).strip().upper()
+            if len(token) < 32 or role not in {"admin", "dispatcher", "customer"} or not subject:
+                raise ValueError("API tokens require a 32+ character token, valid role, and subject.")
+            if role == "customer" and not policy_id:
+                raise ValueError("Customer API tokens must include a policy_id.")
+            if token in seen_tokens:
+                raise ValueError("Duplicate API token configured.")
+            seen_tokens.add(token)
+            api_tokens.append({"token": token, "role": role, "subject": subject, "policy_id": policy_id})
+        embedding_dimensions = int(os.getenv("EMBEDDING_DIMENSIONS", "384"))
+        if embedding_dimensions != 384:
+            raise ValueError("This Alembic schema is fixed at vector(384). Changing EMBEDDING_DIMENSIONS requires a dedicated schema migration and reindex.")
 
         return cls(
             host=os.getenv("APP_HOST", "0.0.0.0"),
@@ -111,5 +144,8 @@ class Settings:
             llm_timeout_seconds=int(os.getenv("LLM_TIMEOUT_SECONDS", "20")),
             rag_min_similarity=float(os.getenv("RAG_MIN_SIMILARITY", "0.25")),
             allow_demo_reset=allow_reset,
+            auth_enabled=auth_enabled,
+            api_tokens=tuple(api_tokens),
+            embedding_model_revision=os.getenv("EMBEDDING_MODEL_REVISION", "main"),
             log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
         )

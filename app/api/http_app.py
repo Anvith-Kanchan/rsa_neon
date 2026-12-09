@@ -32,8 +32,10 @@ from app.repositories.outbox_repository import OutboxRepository
 from app.seed import ensure_seed_data, reset_to_seed_data
 from app.services.assist_service import AssistService
 from app.services.intelligence_service import IntelligenceService
+from app.security.auth import Principal, authenticate_request, require_roles
 
 logger = logging.getLogger("acko.http")
+MAX_JSON_BODY_BYTES = 64 * 1024
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 KNOWLEDGE_DIR = Path(__file__).resolve().parent.parent.parent / "knowledge_base"
 _SSE_STREAM_ID_RE = re.compile(r"^(?:\$|[0-9]+-[0-9]+)$")
@@ -69,6 +71,11 @@ class RoadsideAssistWSGIApp:
         bootstrap_seed: bool = False,
     ) -> None:
         self.settings = settings or Settings.from_env()
+        if self.settings.auth_enabled and not self.settings.api_tokens:
+            raise ValueError(
+                "AUTH_ENABLED is true but API_TOKENS_JSON has no access tokens. "
+                "Run scripts/generate_api_tokens.py and configure the generated tokens."
+            )
         self.db = db or Database(
             self.settings.database_url,
             pool_size=self.settings.db_pool_size,
@@ -116,13 +123,14 @@ class RoadsideAssistWSGIApp:
                 Rule("/api/v1/requests", endpoint="list_requests", methods=["GET"]),
                 Rule("/api/v1/requests", endpoint="create_request", methods=["POST"]),
                 Rule("/api/v1/requests/<request_id>", endpoint="get_request", methods=["GET"]),
+                Rule("/api/v1/requests/<request_id>/history", endpoint="request_history", methods=["GET"]),
                 Rule(
                     "/api/v1/requests/<request_id>/eligible-partners",
                     endpoint="eligible_partners",
                     methods=["GET"],
                 ),
                 Rule("/api/v1/requests/<request_id>/assign", endpoint="assign_partner", methods=["POST"]),
-                Rule("/api/v1/requests/<request_id>/status", endpoint="update_status", methods=["PATCH"]),
+                Rule("/api/v1/requests/<request_id>/status", endpoint="update_status", methods=["PATCH", "POST"]),
                 Rule("/api/v1/requests/<request_id>/cancel", endpoint="cancel_request", methods=["POST"]),
                 Rule("/api/v1/events/stream", endpoint="events_stream", methods=["GET"]),
                 Rule("/api/v1/events/recent", endpoint="events_recent", methods=["GET"]),
@@ -151,7 +159,15 @@ class RoadsideAssistWSGIApp:
         )
 
     def _parse_json_body(self, request: Request, *, allow_empty: bool = False) -> dict[str, Any]:
-        raw = request.get_data(cache=False, as_text=True)
+        if request.content_length is not None and request.content_length > MAX_JSON_BODY_BYTES:
+            raise AppError("Request payload exceeds maximum allowed size (64 KB).", status_code=413, error_code="PAYLOAD_TOO_LARGE")
+        raw_bytes = request.get_data(cache=False, as_text=False)
+        if len(raw_bytes) > MAX_JSON_BODY_BYTES:
+            raise AppError("Request payload exceeds maximum allowed size (64 KB).", status_code=413, error_code="PAYLOAD_TOO_LARGE")
+        try:
+            raw = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValidationAppError("Request body must be valid UTF-8 JSON.", error_code="INVALID_JSON") from exc
         if not raw or not raw.strip():
             if allow_empty:
                 return {}
@@ -169,6 +185,55 @@ class RoadsideAssistWSGIApp:
                 error_code="INVALID_JSON",
             )
         return parsed
+
+    @staticmethod
+    def _principal(request: Request) -> Principal:
+        principal = request.environ.get("rsa.principal")
+        if not isinstance(principal, Principal):
+            raise AppError("Authentication context is missing.", status_code=401, error_code="UNAUTHENTICATED")
+        return principal
+
+    def _authorize(self, request: Request, endpoint: str) -> None:
+        if endpoint in {"serve_index", "serve_static", "health_live"}:
+            return
+        principal = authenticate_request(
+            request,
+            enabled=self.settings.auth_enabled,
+            token_registry=self.settings.api_tokens,
+        )
+        request.environ["rsa.principal"] = principal
+        access = {
+            "health": {"admin", "dispatcher", "customer"},
+            "health_ready": {"admin", "dispatcher", "customer"},
+            "ops_metrics": {"admin"},
+            "list_policies": {"admin", "dispatcher"},
+            "get_policy": {"admin", "dispatcher"},
+            "list_partners": {"admin", "dispatcher"},
+            "get_partner": {"admin", "dispatcher"},
+            "list_requests": {"admin", "dispatcher", "customer"},
+            "create_request": {"admin", "dispatcher", "customer"},
+            "get_request": {"admin", "dispatcher", "customer"},
+            "request_history": {"admin", "dispatcher", "customer"},
+            "eligible_partners": {"admin", "dispatcher"},
+            "assign_partner": {"admin", "dispatcher"},
+            "update_status": {"admin", "dispatcher"},
+            "cancel_request": {"admin", "dispatcher", "customer"},
+            "events_stream": {"admin", "dispatcher"},
+            "events_recent": {"admin", "dispatcher"},
+            "intelligence_search": {"admin", "dispatcher"},
+            "intelligence_ask": {"admin", "dispatcher"},
+            "intelligence_ingest": {"admin"},
+            "admin_reset": {"admin"},
+        }
+        allowed = access.get(endpoint)
+        if allowed is None:
+            raise AppError("No authorization policy is defined for this endpoint.", status_code=403, error_code="FORBIDDEN")
+        require_roles(principal, *sorted(allowed))
+
+    def _enforce_policy_scope(self, request: Request, *, policy_id: str) -> None:
+        principal = self._principal(request)
+        if principal.role == "customer" and (not principal.policy_id or policy_id.strip().upper() != principal.policy_id):
+            raise ForbiddenError("Customer access is restricted to the policy associated with the access token.")
 
     def _enforce_rate_limit(self, request: Request, bucket_suffix: str) -> None:
         client_ip = (request.remote_addr or "local").split(",")[0].strip()
@@ -265,8 +330,14 @@ class RoadsideAssistWSGIApp:
         return self._json_response({"partner": self.service.get_partner(partner_id)})
 
     def list_requests(self, request: Request) -> Response:
+        principal = self._principal(request)
+        requested_policy = request.args.get("policy_id")
+        if principal.role == "customer":
+            if requested_policy and requested_policy.strip().upper() != principal.policy_id:
+                raise ForbiddenError("Customer access is restricted to the policy associated with the access token.")
+            requested_policy = principal.policy_id
         items = self.service.list_requests(
-            policy_id=request.args.get("policy_id"),
+            policy_id=requested_policy,
             status=request.args.get("status"),
             pincode=request.args.get("pincode"),
             issue_type=request.args.get("issue_type"),
@@ -281,6 +352,9 @@ class RoadsideAssistWSGIApp:
         except ValidationError as exc:
             raise _format_pydantic_error(exc) from exc
 
+        principal = self._principal(request)
+        if principal.role == "customer":
+            self._enforce_policy_scope(request, policy_id=payload.policy_id)
         idempotency_key = request.headers.get("Idempotency-Key")
         created, replayed = self.service.create_request(payload, idempotency_key=idempotency_key)
         headers = {"X-Idempotent-Replay": "true" if replayed else "false"}
@@ -290,8 +364,16 @@ class RoadsideAssistWSGIApp:
             headers=headers,
         )
 
-    def get_request(self, _request: Request, request_id: str) -> Response:
-        return self._json_response({"request": self.service.get_request(request_id)})
+    def get_request(self, request: Request, request_id: str) -> Response:
+        record = self.service.get_request(request_id)
+        self._enforce_policy_scope(request, policy_id=record["policy_id"])
+        return self._json_response({"request": record})
+
+    def request_history(self, request: Request, request_id: str) -> Response:
+        record = self.service.get_request(request_id)
+        self._enforce_policy_scope(request, policy_id=record["policy_id"])
+        history = record.get("status_history", [])
+        return self._json_response({"history": history, "count": len(history)})
 
     def eligible_partners(self, request: Request, request_id: str) -> Response:
         include_ineligible = request.args.get("include_ineligible", "false").lower() in {
@@ -322,6 +404,8 @@ class RoadsideAssistWSGIApp:
         return self._json_response({"request": self.service.update_status(request_id, payload)})
 
     def cancel_request(self, request: Request, request_id: str) -> Response:
+        record = self.service.get_request(request_id)
+        self._enforce_policy_scope(request, policy_id=record["policy_id"])
         raw_body = self._parse_json_body(request, allow_empty=True)
         try:
             payload = CancelRequestInput.model_validate(raw_body)
@@ -435,6 +519,7 @@ class RoadsideAssistWSGIApp:
         adapter = self.url_map.bind_to_environ(request.environ)
         try:
             endpoint, values = adapter.match()
+            self._authorize(request, endpoint)
             handler: Callable[..., Response] = getattr(self, endpoint)
             response = handler(request, **values)
         except AppError as exc:
@@ -463,6 +548,13 @@ class RoadsideAssistWSGIApp:
 
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         response.headers["X-Request-ID"] = trace_id
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'"
+        if response.status_code == 401:
+            response.headers["WWW-Authenticate"] = 'Bearer realm="rsa-neon"'
         logger.info("%s %s -> %s (%.1fms) trace_id=%s", request.method, request.path, response.status_code, elapsed_ms, trace_id)
         return response
 

@@ -65,41 +65,42 @@ class DeterministicHashEmbeddingProvider(EmbeddingProvider):
 class LocalSentenceTransformerProvider(EmbeddingProvider):
     """Local sentence-transformers provider (default all-MiniLM-L6-v2, 384 dims)."""
 
-    def __init__(self, *, model_name: str = "sentence-transformers/all-MiniLM-L6-v2", dimensions: int = 384) -> None:
-        self.model_name = model_name
+    def __init__(
+        self,
+        *,
+        model_name: str = "sentence-transformers/all-MiniLM-L6-v2",
+        revision: str = "main",
+        dimensions: int = 384,
+    ) -> None:
+        self._model_id = model_name
+        self.revision = revision
+        self.model_name = f"{model_name}@{revision}"
         self.dimensions = dimensions
         self._model = None
-        self._fallback = DeterministicHashEmbeddingProvider(
-            dimensions=dimensions,
-            model_name=f"fallback-hash-{dimensions}",
-        )
 
     def _load_model(self):
         if self._model is not None:
             return self._model
         from sentence_transformers import SentenceTransformer
-        self._model = SentenceTransformer(self.model_name)
+        self._model = SentenceTransformer(self._model_id, revision=self.revision)
         return self._model
 
     def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:
             return []
-        try:
-            model = self._load_model()
-            raw = model.encode(list(texts), normalize_embeddings=True, show_progress_bar=False)
-            vectors = [row.tolist() for row in raw]
-            if vectors and len(vectors[0]) != self.dimensions:
-                raise ValueError(
-                    f"Embedding dimension mismatch: expected {self.dimensions}, got {len(vectors[0])}"
+        model = self._load_model()
+        raw = model.encode(list(texts), normalize_embeddings=True, show_progress_bar=False)
+        vectors = [[float(value) for value in row.tolist()] for row in raw]
+        if len(vectors) != len(texts):
+            raise RuntimeError(f"Embedding provider returned {len(vectors)} vectors for {len(texts)} texts.")
+        for index, vector in enumerate(vectors):
+            if len(vector) != self.dimensions:
+                raise RuntimeError(
+                    f"Embedding dimension mismatch at item {index}: expected {self.dimensions}, got {len(vector)}."
                 )
-            return vectors
-        except Exception as exc:
-            logger.warning(
-                "Local sentence-transformers model '%s' unavailable (%s); using deterministic hash fallback.",
-                self.model_name,
-                exc,
-            )
-            return self._fallback.embed_texts(texts)
+            if not all(math.isfinite(value) for value in vector):
+                raise RuntimeError(f"Embedding provider returned a non-finite value at item {index}.")
+        return vectors
 
 
 class OpenAICompatibleEmbeddingProvider(EmbeddingProvider):
@@ -137,9 +138,17 @@ class OpenAICompatibleEmbeddingProvider(EmbeddingProvider):
         resp.raise_for_status()
         payload = resp.json()
         data = sorted(payload["data"], key=lambda item: item["index"])
+        if len(data) != len(texts):
+            raise RuntimeError(f"Embedding API returned {len(data)} vectors for {len(texts)} texts.")
         vectors: list[list[float]] = []
         for item in data:
             vec = [float(v) for v in item["embedding"]]
+            if len(vec) != self.dimensions:
+                raise RuntimeError(
+                    f"Embedding dimension mismatch: expected {self.dimensions}, got {len(vec)}."
+                )
+            if not all(math.isfinite(value) for value in vec):
+                raise RuntimeError("Embedding API returned a non-finite vector value.")
             norm = math.sqrt(sum(v * v for v in vec)) or 1.0
             vectors.append([v / norm for v in vec])
         return vectors
@@ -161,5 +170,6 @@ def build_embedding_provider(settings: Settings) -> EmbeddingProvider:
         )
     return LocalSentenceTransformerProvider(
         model_name=settings.embedding_model,
+        revision=settings.embedding_model_revision,
         dimensions=settings.embedding_dimensions,
     )

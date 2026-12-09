@@ -6,7 +6,6 @@ Create Date: 2026-12-09 00:00:00
 """
 from __future__ import annotations
 
-import os
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
@@ -15,10 +14,6 @@ revision = "20261209_0001"
 down_revision = None
 branch_labels = None
 depends_on = None
-
-
-def _embedding_dimensions() -> int:
-    return int(os.getenv("EMBEDDING_DIMENSIONS", "384"))
 
 
 def upgrade() -> None:
@@ -176,9 +171,10 @@ def upgrade() -> None:
         sa.Column("processed_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("NOW()")),
     )
 
-    dim = _embedding_dimensions()
+    # Immutable initial schema: all vectors are 384-dimensional. A dimension change
+    # requires a dedicated migration and a complete re-embedding operation.
     op.execute(
-        f"""
+        """
         CREATE TABLE knowledge_chunks (
             id UUID PRIMARY KEY,
             source_type TEXT NOT NULL CHECK (
@@ -190,7 +186,7 @@ def upgrade() -> None:
             content TEXT NOT NULL,
             metadata JSONB NOT NULL DEFAULT '{{}}'::jsonb,
             content_hash TEXT NOT NULL,
-            embedding vector({dim}) NOT NULL,
+            embedding vector(384) NOT NULL,
             embedding_model TEXT NOT NULL,
             source_version INTEGER NOT NULL DEFAULT 1,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

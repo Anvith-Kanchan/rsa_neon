@@ -20,3 +20,10 @@ CREATE INDEX CONCURRENTLY idx_knowledge_chunks_embedding_hnsw
 ON knowledge_chunks USING hnsw (embedding vector_cosine_ops)
 WITH (m = 16, ef_construction = 64);
 ```
+
+
+## Embedding model identity and HNSW
+
+The vector schema is fixed to 384 dimensions in the initial immutable migration. The stored `embedding_model` value includes the provider/model/revision identity and retrieval filters to that identity. A model or revision change requires re-ingestion/re-embedding before the new vector space is queried.
+
+Migration `20261209_0002` creates an HNSW index using `vector_cosine_ops` (`m=16`, `ef_construction=64`). Run `python scripts/benchmark_pgvector.py --samples 30 --k 5 --ef-search 80` on representative data to compare exact search latency, HNSW latency, and mean recall@k. Small datasets may be faster with exact scans; do not claim an HNSW speedup from tiny demo data.

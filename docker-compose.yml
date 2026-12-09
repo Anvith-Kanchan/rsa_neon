@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: rsa_password
       POSTGRES_DB: rsa_neon
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - rsa_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -21,7 +21,7 @@ services:
     container_name: rsa-neon-redis
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - rsa_redisdata:/data
     healthcheck:
@@ -35,6 +35,8 @@ services:
     container_name: rsa-neon-migrate
     environment:
       DATABASE_URL: postgresql+psycopg://rsa_user:rsa_password@postgres:5432/rsa_neon
+      AUTH_ENABLED: ${AUTH_ENABLED:-true}
+      API_TOKENS_JSON: ${API_TOKENS_JSON:-}
       EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-384}
     depends_on:
       postgres:
@@ -52,16 +54,21 @@ services:
       DATABASE_URL: postgresql+psycopg://rsa_user:rsa_password@postgres:5432/rsa_neon
       REDIS_URL: redis://redis:6379/0
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      ALLOW_DEMO_RESET: ${ALLOW_DEMO_RESET:-true}
+      ALLOW_DEMO_RESET: ${ALLOW_DEMO_RESET:-false}
+      AUTH_ENABLED: ${AUTH_ENABLED:-true}
+      API_TOKENS_JSON: ${API_TOKENS_JSON:-}
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+      EMBEDDING_MODEL_REVISION: ${EMBEDDING_MODEL_REVISION:-main}
       EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-384}
       LLM_PROVIDER: ${LLM_PROVIDER:-none}
       LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_API_BASE_URL: ${LLM_API_BASE_URL:-https://api.openai.com/v1}
+      TEST_DATABASE_URL: ${TEST_DATABASE_URL:-postgresql+psycopg://rsa_user:rsa_password@postgres:5432/rsa_neon_test}
+      TEST_REDIS_URL: ${TEST_REDIS_URL:-redis://redis:6379/1}
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -73,13 +80,15 @@ services:
       timeout: 5s
       retries: 10
     volumes:
-      - rsa_hf_cache:/root/.cache/huggingface
+      - rsa_hf_cache:/home/appuser/.cache/huggingface
 
   outbox-publisher:
     build: .
     container_name: rsa-neon-outbox-publisher
     environment:
       DATABASE_URL: postgresql+psycopg://rsa_user:rsa_password@postgres:5432/rsa_neon
+      AUTH_ENABLED: ${AUTH_ENABLED:-true}
+      API_TOKENS_JSON: ${API_TOKENS_JSON:-}
       REDIS_URL: redis://redis:6379/0
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       OUTBOX_POLL_INTERVAL_SECONDS: ${OUTBOX_POLL_INTERVAL_SECONDS:-1.0}
@@ -97,11 +106,14 @@ services:
     container_name: rsa-neon-event-worker
     environment:
       DATABASE_URL: postgresql+psycopg://rsa_user:rsa_password@postgres:5432/rsa_neon
+      AUTH_ENABLED: ${AUTH_ENABLED:-true}
+      API_TOKENS_JSON: ${API_TOKENS_JSON:-}
       REDIS_URL: redis://redis:6379/0
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       REDIS_CONSUMER_NAME: worker-docker-1
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+      EMBEDDING_MODEL_REVISION: ${EMBEDDING_MODEL_REVISION:-main}
       EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-384}
     depends_on:
       postgres:
@@ -111,7 +123,7 @@ services:
     command: ["python", "-m", "app.workers.event_consumer"]
     restart: unless-stopped
     volumes:
-      - rsa_hf_cache:/root/.cache/huggingface
+      - rsa_hf_cache:/home/appuser/.cache/huggingface
 
 volumes:
   rsa_pgdata:

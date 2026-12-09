@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlalchemy as sa
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects import postgresql
 
 metadata = sa.MetaData()
@@ -87,12 +88,14 @@ event_outbox = sa.Table(
     sa.Column("aggregate_id", sa.Text(), nullable=False),
     sa.Column("event_type", sa.Text(), nullable=False),
     sa.Column("payload", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
-    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("NOW()")),
     sa.Column("published_at", sa.DateTime(timezone=True), nullable=True),
-    sa.Column("attempts", sa.Integer(), nullable=False),
-    sa.Column("next_attempt_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("attempts", sa.Integer(), nullable=False, server_default="0"),
+    sa.Column("next_attempt_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("NOW()")),
     sa.Column("last_error", sa.Text(), nullable=True),
     sa.Column("stream_message_id", sa.Text(), nullable=True),
+    sa.Column("lease_owner", sa.Text(), nullable=True),
+    sa.Column("lease_expires_at", sa.DateTime(timezone=True), nullable=True),
 )
 
 processed_events = sa.Table(
@@ -102,4 +105,36 @@ processed_events = sa.Table(
     sa.Column("consumer_name", sa.Text(), primary_key=True),
     sa.Column("event_type", sa.Text(), nullable=False),
     sa.Column("processed_at", sa.DateTime(timezone=True), nullable=False),
+)
+
+knowledge_chunks = sa.Table(
+    "knowledge_chunks",
+    metadata,
+    sa.Column("id", postgresql.UUID(as_uuid=False), primary_key=True),
+    sa.Column("source_type", sa.Text(), nullable=False),
+    sa.Column("source_id", sa.Text(), nullable=False),
+    sa.Column("chunk_index", sa.Integer(), nullable=False),
+    sa.Column("title", sa.Text(), nullable=False),
+    sa.Column("content", sa.Text(), nullable=False),
+    sa.Column("metadata", postgresql.JSONB(astext_type=sa.Text()), nullable=False, server_default=sa.text("'{}'::jsonb")),
+    sa.Column("content_hash", sa.Text(), nullable=False),
+    sa.Column("embedding", Vector(384), nullable=False),
+    sa.Column("embedding_model", sa.Text(), nullable=False),
+    sa.Column("source_version", sa.Integer(), nullable=False, server_default="1"),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("NOW()")),
+    sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("NOW()")),
+    sa.CheckConstraint(
+        "source_type IN ('INCIDENT', 'SOP', 'TROUBLESHOOTING', 'GUIDELINE')",
+        name="ck_knowledge_source_type",
+    ),
+    sa.CheckConstraint("chunk_index >= 0", name="ck_knowledge_chunk_index"),
+    sa.UniqueConstraint("source_type", "source_id", "chunk_index", name="uq_knowledge_source_chunk"),
+)
+
+sa.Index(
+    "idx_knowledge_chunks_embedding_hnsw",
+    knowledge_chunks.c.embedding,
+    postgresql_using="hnsw",
+    postgresql_ops={"embedding": "vector_cosine_ops"},
+    postgresql_with={"m": 16, "ef_construction": 64},
 )

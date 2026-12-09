@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import signal
 import time
+import uuid
 from typing import Any
 
 from app.config import Settings
@@ -33,46 +34,63 @@ class OutboxPublisherWorker:
         self.poll_interval_seconds = poll_interval_seconds
         self.max_backoff_seconds = max_backoff_seconds
         self._stop = False
+        self.lease_owner = f"outbox-{uuid.uuid4()}"
 
     def request_stop(self) -> None:
         self._stop = True
 
     def run_once(self) -> dict[str, int]:
-        stats = {"claimed": 0, "published": 0, "failed": 0}
+        stats = {"claimed": 0, "published": 0, "failed": 0, "lease_lost": 0}
+        # Claim and commit before any Redis network operation. A worker crash leaves a
+        # bounded lease that another worker can recover after expiry.
         with self.db.write_transaction() as conn:
-            batch = self.outbox_repo.claim_unpublished_batch(conn, limit=self.batch_size)
-            stats["claimed"] = len(batch)
-            for event in batch:
-                try:
-                    msg_id = self.redis.publish_stream_event(
-                        event_id=event["event_id"],
-                        aggregate_type=event["aggregate_type"],
-                        aggregate_id=event["aggregate_id"],
-                        event_type=event["event_type"],
-                        payload=event["payload"],
-                        created_at=event["created_at"],
-                    )
-                    self.outbox_repo.mark_published(
-                        conn,
-                        event_id=event["event_id"],
-                        stream_message_id=msg_id,
-                    )
-                    stats["published"] += 1
-                except Exception as exc:
-                    self.outbox_repo.mark_publish_failure(
+            batch = self.outbox_repo.claim_unpublished_batch(
+                conn,
+                lease_owner=self.lease_owner,
+                limit=self.batch_size,
+                lease_seconds=60,
+            )
+        stats["claimed"] = len(batch)
+
+        for event in batch:
+            try:
+                message_id = self.redis.publish_stream_event(
+                    event_id=event["event_id"],
+                    aggregate_type=event["aggregate_type"],
+                    aggregate_id=event["aggregate_id"],
+                    event_type=event["event_type"],
+                    payload=event["payload"],
+                    created_at=event["created_at"],
+                )
+            except Exception as exc:
+                with self.db.write_transaction() as conn:
+                    updated = self.outbox_repo.mark_publish_failure(
                         conn,
                         event_id=event["event_id"],
                         error_message=str(exc),
                         current_attempts=int(event.get("attempts", 0)),
                         max_backoff_seconds=self.max_backoff_seconds,
+                        lease_owner=self.lease_owner,
                     )
-                    stats["failed"] += 1
-                    logger.warning(
-                        "Outbox publish failed for event_id=%s (attempt %s): %s",
-                        event["event_id"],
-                        int(event.get("attempts", 0)) + 1,
-                        exc,
+                stats["failed"] += int(updated)
+                stats["lease_lost"] += int(not updated)
+                logger.warning(
+                    "Outbox publish failed event_id=%s attempt=%s lease_updated=%s: %s",
+                    event["event_id"],
+                    int(event.get("attempts", 0)) + 1,
+                    updated,
+                    exc,
+                )
+            else:
+                with self.db.write_transaction() as conn:
+                    updated = self.outbox_repo.mark_published(
+                        conn,
+                        event_id=event["event_id"],
+                        stream_message_id=message_id,
+                        lease_owner=self.lease_owner,
                     )
+                stats["published"] += int(updated)
+                stats["lease_lost"] += int(not updated)
         return stats
 
     def run_forever(self) -> None:

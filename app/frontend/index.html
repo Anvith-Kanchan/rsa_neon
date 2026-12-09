@@ -51,6 +51,9 @@
       </nav>
 
       <div class="topbar-actions">
+        <label class="sr-only" for="access-token">API access token</label>
+        <input id="access-token" class="input-sm" type="password" autocomplete="off" placeholder="Paste API access token" aria-label="API access token" />
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-save-token">Use token</button>
         <span id="health-pill" class="health-pill" title="PostgreSQL and Redis status">Checking...</span>
         <span id="sse-pill" class="health-pill">SSE: Connecting...</span>
         <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-demo">Reset Demo Data</button>

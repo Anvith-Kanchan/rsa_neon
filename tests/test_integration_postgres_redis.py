@@ -79,7 +79,16 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
             embedding_provider=cls.embedder,
             llm_provider=cls.llm,
         )
-        cls.client = Client(cls.app)
+        cls.client = cls._client_for_role("admin")
+
+    @classmethod
+    def _client_for_role(cls, role: str) -> Client:
+        entry = next((item for item in cls.settings.api_tokens if item["role"] == role), None)
+        if entry is None:
+            raise RuntimeError(f"CI/local API_TOKENS_JSON must configure a {role} token.")
+        client = Client(cls.app)
+        client.environ_base["HTTP_AUTHORIZATION"] = f"Bearer {entry['token']}"
+        return client
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -111,6 +120,360 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
             },
         )
 
+
+    def test_authentication_policy_scope_security_headers_and_legacy_history(self) -> None:
+        anonymous = Client(self.app)
+        denied = anonymous.get("/api/v1/requests")
+        self.assertEqual(denied.status_code, 401)
+        self.assertEqual(denied.get_json()["error"]["code"], "UNAUTHENTICATED")
+        self.assertEqual(denied.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(denied.headers["X-Frame-Options"], "DENY")
+        self.assertIn("Bearer", denied.headers["WWW-Authenticate"])
+
+        req = self._create_sample().get_json()["request"]
+        customer = self._client_for_role("customer")
+        history = customer.get(f"/api/v1/requests/{req['request_id']}/history")
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual(history.get_json()["count"], 1)
+
+        wrong_policy = customer.get("/api/v1/requests?policy_id=BASIC-202")
+        self.assertEqual(wrong_policy.status_code, 403)
+        wrong_create = customer.post(
+            "/api/v1/requests",
+            json={
+                "policy_id": "BASIC-202",
+                "vehicle_registration": "KA-01-AB-1234",
+                "contact_phone": "+91-9876543210",
+                "issue_type": "Battery",
+                "pincode": "560102",
+            },
+        )
+        self.assertEqual(wrong_create.status_code, 403)
+        self.assertEqual(customer.get("/api/v1/partners").status_code, 403)
+        self.assertEqual(customer.post(
+            f"/api/v1/requests/{req['request_id']}/assign",
+            json={"partner_id": "P-01"},
+        ).status_code, 403)
+
+        # The old route accepted POST as well as PATCH for status updates.
+        self.assertEqual(
+            self.client.post(f"/api/v1/requests/{req['request_id']}/assign", json={"partner_id": "P-01"}).status_code,
+            200,
+        )
+        moved = self.client.post(
+            f"/api/v1/requests/{req['request_id']}/status",
+            json={"status": "EN_ROUTE"},
+        )
+        self.assertEqual(moved.status_code, 200)
+        old_history_contract = self.client.get(f"/api/v1/requests/{req['request_id']}/history")
+        self.assertEqual(old_history_contract.status_code, 200)
+        self.assertEqual(old_history_contract.get_json()["history"][-1]["new_status"], "EN_ROUTE")
+
+    def test_idempotency_contract_conflict_validation_and_non_poisoning(self) -> None:
+        rejected = self._create_sample(policy_id="BASIC-202", idem_key="reusable-after-rejection")
+        self.assertEqual(rejected.status_code, 422)
+        accepted = self._create_sample(idem_key="reusable-after-rejection")
+        self.assertEqual(accepted.status_code, 201)
+        replay = self._create_sample(idem_key="reusable-after-rejection")
+        self.assertEqual(replay.status_code, 200)
+
+        conflict = self._create_sample(
+            issue_type="Tyre",
+            idem_key="reusable-after-rejection",
+        )
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.get_json()["error"]["code"], "IDEMPOTENCY_CONFLICT")
+
+        payload = {
+            "policy_id": "RSA-101",
+            "vehicle_registration": "KA-01-AB-1234",
+            "contact_phone": "+91-9876543210",
+            "issue_type": "Battery",
+            "pincode": "560102",
+        }
+        empty_key = self.client.post(
+            "/api/v1/requests",
+            headers={"Idempotency-Key": "   "},
+            json=payload,
+        )
+        self.assertEqual(empty_key.status_code, 400)
+        long_key = self.client.post(
+            "/api/v1/requests",
+            headers={"Idempotency-Key": "x" * 129},
+            json=payload,
+        )
+        self.assertEqual(long_key.status_code, 400)
+
+    def test_concurrent_duplicate_idempotent_submissions_create_one_request(self) -> None:
+        from threading import Barrier
+
+        barrier = Barrier(6)
+        payload = {
+            "policy_id": "RSA-101",
+            "vehicle_registration": "KA-01-AB-1234",
+            "contact_name": "Aarav Sharma",
+            "contact_phone": "+91-9876543210",
+            "issue_type": "Battery",
+            "pincode": "560102",
+            "location_note": "Same request retried concurrently",
+        }
+
+        def submit() -> tuple[int, str]:
+            client = self._client_for_role("admin")
+            barrier.wait()
+            response = client.post(
+                "/api/v1/requests",
+                headers={"Idempotency-Key": "concurrent-identical-key"},
+                json=payload,
+            )
+            data = response.get_json() or {}
+            return response.status_code, data.get("request", {}).get("request_id", "")
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(lambda _: submit(), range(6)))
+        self.assertEqual([status for status, _ in results].count(201), 1)
+        self.assertEqual([status for status, _ in results].count(200), 5)
+        self.assertEqual(len({request_id for _, request_id in results}), 1)
+
+    def test_capacity_two_and_same_request_double_assignment_races(self) -> None:
+        requests = [
+            self._create_sample(pincode="560034", issue_type="Battery", idem_key=f"p2-cap-{i}").get_json()["request"]
+            for i in range(3)
+        ]
+        statuses = [
+            self.client.post(
+                f"/api/v1/requests/{item['request_id']}/assign",
+                json={"partner_id": "P-02"},
+            ).status_code
+            for item in requests
+        ]
+        self.assertEqual(statuses.count(200), 2)
+        self.assertEqual(statuses.count(409), 1)
+
+        req = self._create_sample().get_json()["request"]
+        from threading import Barrier
+        barrier = Barrier(2)
+
+        def assign_same_request() -> int:
+            client = self._client_for_role("admin")
+            barrier.wait()
+            return client.post(
+                f"/api/v1/requests/{req['request_id']}/assign",
+                json={"partner_id": "P-01"},
+            ).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            double_assign = list(pool.map(lambda _: assign_same_request(), range(2)))
+        self.assertEqual(double_assign.count(200), 1)
+        self.assertEqual(double_assign.count(409), 1)
+
+    def test_concurrent_assign_and_cancel_keeps_capacity_consistent(self) -> None:
+        from threading import Barrier
+
+        req = self._create_sample().get_json()["request"]
+        barrier = Barrier(2)
+
+        def assign() -> int:
+            client = self._client_for_role("admin")
+            barrier.wait()
+            return client.post(
+                f"/api/v1/requests/{req['request_id']}/assign",
+                json={"partner_id": "P-01"},
+            ).status_code
+
+        def cancel() -> int:
+            client = self._client_for_role("admin")
+            barrier.wait()
+            return client.post(
+                f"/api/v1/requests/{req['request_id']}/cancel",
+                json={"actor": "customer:race", "reason": "Concurrent cancellation"},
+            ).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assign_status = pool.submit(assign)
+            cancel_status = pool.submit(cancel)
+            codes = (assign_status.result(), cancel_status.result())
+        self.assertIn(codes, {(409, 200), (200, 200)})
+        final_request = self.client.get(f"/api/v1/requests/{req['request_id']}").get_json()["request"]
+        self.assertEqual(final_request["status"], "CANCELLED")
+        partner = {
+            p["partner_id"]: p
+            for p in self.client.get("/api/v1/partners").get_json()["partners"]
+        }["P-01"]
+        self.assertEqual(partner["active_assignments"], 0)
+        self.assertEqual(partner["available_capacity"], partner["capacity"])
+
+    def test_outbox_failure_rolls_back_request_and_audit_atomically(self) -> None:
+        with self.db.read_connection() as conn:
+            before_requests = int(conn.execute(text("SELECT COUNT(*) FROM assistance_requests")).scalar() or 0)
+            before_history = int(conn.execute(text("SELECT COUNT(*) FROM request_status_history")).scalar() or 0)
+
+        original_insert = self.app.service.outbox_repo.insert_event
+
+        def fail_outbox(*args, **kwargs):
+            raise RuntimeError("Injected outbox failure for rollback test")
+
+        self.app.service.outbox_repo.insert_event = fail_outbox
+        try:
+            response = self._create_sample()
+        finally:
+            self.app.service.outbox_repo.insert_event = original_insert
+
+        self.assertEqual(response.status_code, 500)
+        with self.db.read_connection() as conn:
+            after_requests = int(conn.execute(text("SELECT COUNT(*) FROM assistance_requests")).scalar() or 0)
+            after_history = int(conn.execute(text("SELECT COUNT(*) FROM request_status_history")).scalar() or 0)
+        self.assertEqual(after_requests, before_requests)
+        self.assertEqual(after_history, before_history)
+
+    def test_payload_size_limit_and_demo_reset_disabled_guard(self) -> None:
+        too_large = self.client.post(
+            "/api/v1/requests",
+            data=b"{" + b"x" * (64 * 1024) + b"}",
+            content_type="application/json",
+        )
+        self.assertEqual(too_large.status_code, 413)
+
+        denied_settings = Settings.from_env(
+            database_url_override=self.db_url,
+            redis_url_override=self.redis_url,
+            allow_demo_reset_override=False,
+            embedding_provider_override="hash",
+            llm_provider_override="none",
+        )
+        app_with_reset_disabled = create_app(
+            settings=denied_settings,
+            db=self.db,
+            redis_runtime=self.redis,
+            embedding_provider=self.embedder,
+            llm_provider=self.llm,
+        )
+        admin_entry = next(item for item in self.settings.api_tokens if item["role"] == "admin")
+        denied_admin = Client(app_with_reset_disabled)
+        denied_admin.environ_base["HTTP_AUTHORIZATION"] = f"Bearer {admin_entry['token']}"
+        reset_response = denied_admin.post("/api/v1/admin/reset", json={})
+        self.assertEqual(reset_response.status_code, 403)
+
+
+    def test_original_partner_errors_filters_and_state_machine_api_contract(self) -> None:
+        tow = self._create_sample(issue_type="Towing", pincode="560102").get_json()["request"]
+        wrong_pin = self.client.post(
+            f"/api/v1/requests/{tow['request_id']}/assign",
+            json={"partner_id": "P-02"},
+        )
+        self.assertEqual(wrong_pin.status_code, 422)
+        self.assertEqual(wrong_pin.get_json()["error"]["code"], "PARTNER_PINCODE_MISMATCH")
+
+        battery = self._create_sample(issue_type="Battery", pincode="560102").get_json()["request"]
+        wrong_service = self.client.post(
+            f"/api/v1/requests/{battery['request_id']}/assign",
+            json={"partner_id": "P-03"},
+        )
+        self.assertEqual(wrong_service.status_code, 422)
+        self.assertEqual(wrong_service.get_json()["error"]["code"], "PARTNER_SERVICE_UNSUPPORTED")
+
+        missing_partner = self.client.post(
+            f"/api/v1/requests/{battery['request_id']}/assign",
+            json={"partner_id": "P-99"},
+        )
+        self.assertEqual(missing_partner.status_code, 404)
+        self.assertEqual(missing_partner.get_json()["error"]["code"], "PARTNER_NOT_FOUND")
+
+        direct_assigned = self.client.patch(
+            f"/api/v1/requests/{battery['request_id']}/status",
+            json={"status": "ASSIGNED"},
+        )
+        self.assertEqual(direct_assigned.status_code, 409)
+        self.assertEqual(direct_assigned.get_json()["error"]["code"], "ASSIGNMENT_REQUIRED")
+        direct_en_route = self.client.patch(
+            f"/api/v1/requests/{battery['request_id']}/status",
+            json={"status": "EN_ROUTE"},
+        )
+        self.assertEqual(direct_en_route.status_code, 409)
+
+        for query in (
+            "/api/v1/requests?status=BOGUS",
+            "/api/v1/requests?pincode=123",
+            "/api/v1/requests?issue_type=CarWash",
+        ):
+            self.assertEqual(self.client.get(query).status_code, 400)
+
+    def test_cancel_open_request_filters_and_persistence_after_new_database_instance(self) -> None:
+        first = self._create_sample(issue_type="Battery", pincode="560102").get_json()["request"]
+        second = self._create_sample(issue_type="Lockout", pincode="560034").get_json()["request"]
+        cancelled = self.client.post(
+            f"/api/v1/requests/{first['request_id']}/cancel",
+            json={"reason": "Resolved before dispatch"},
+        )
+        self.assertEqual(cancelled.status_code, 200)
+        self.assertEqual(cancelled.get_json()["request"]["status"], "CANCELLED")
+
+        open_items = self.client.get("/api/v1/requests?status=OPEN").get_json()["requests"]
+        self.assertEqual([item["request_id"] for item in open_items], [second["request_id"]])
+        filtered = self.client.get("/api/v1/requests?pincode=560034&issue_type=Lockout")
+        self.assertEqual([item["request_id"] for item in filtered.get_json()["requests"]], [second["request_id"]])
+
+        reopened_connection = Database(self.db_url)
+        try:
+            restarted_app = create_app(
+                settings=self.settings,
+                db=reopened_connection,
+                redis_runtime=self.redis,
+                embedding_provider=self.embedder,
+                llm_provider=self.llm,
+            )
+            restarted_client = Client(restarted_app)
+            admin_entry = next(item for item in self.settings.api_tokens if item["role"] == "admin")
+            restarted_client.environ_base["HTTP_AUTHORIZATION"] = f"Bearer {admin_entry['token']}"
+            persisted = restarted_client.get(f"/api/v1/requests/{second['request_id']}")
+            self.assertEqual(persisted.status_code, 200)
+            self.assertEqual(persisted.get_json()["request"]["request_id"], second["request_id"])
+        finally:
+            reopened_connection.close()
+
+    def test_outbox_consumer_duplicate_delivery_and_malformed_message_dlq(self) -> None:
+        import uuid
+        from app.database import utc_now_iso
+
+        worker = EventConsumerWorker(
+            self.db,
+            self.redis,
+            self.app.intelligence,
+            consumer_name="test-dedup-consumer",
+        )
+        self.redis.ensure_consumer_group()
+        event_id = str(uuid.uuid4())
+        payload = {
+            "event_type": "NOOP_TEST_EVENT",
+            "request_id": "",
+        }
+        self.redis.publish_stream_event(
+            event_id=event_id,
+            aggregate_type="TEST",
+            aggregate_id="",
+            event_type="NOOP_TEST_EVENT",
+            payload=payload,
+            created_at=utc_now_iso(),
+        )
+        first = worker.run_once(block_ms=100, count=10)
+        self.assertGreaterEqual(first["processed"], 1)
+
+        self.redis.publish_stream_event(
+            event_id=event_id,
+            aggregate_type="TEST",
+            aggregate_id="",
+            event_type="NOOP_TEST_EVENT",
+            payload=payload,
+            created_at=utc_now_iso(),
+        )
+        duplicate = worker.run_once(block_ms=100, count=10)
+        self.assertGreaterEqual(duplicate["duplicate_skipped"], 1)
+
+        self.redis.client.xadd(self.redis.event_stream, {"event_type": "MALFORMED", "payload": "{}"})
+        malformed = worker.run_once(block_ms=100, count=10)
+        self.assertGreaterEqual(malformed["dlq"], 1)
+        self.assertGreater(self.redis.client.xlen(self.redis.dlq_stream), 0)
+
     def test_eligible_partner_discovery_reports_rejection_reasons(self) -> None:
         created = self._create_sample()
         self.assertEqual(created.status_code, 201)
@@ -138,8 +501,12 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
 
     def test_end_to_end_lifecycle_outbox_stream_pgvector_and_rag(self) -> None:
         # 1. Policy eligibility rejections
-        self.assertEqual(self._create_sample(policy_id="BASIC-202").status_code, 422)
-        self.assertEqual(self._create_sample(policy_id="EXPIRED-303").status_code, 422)
+        no_coverage = self._create_sample(policy_id="BASIC-202")
+        self.assertEqual(no_coverage.status_code, 422)
+        self.assertEqual(no_coverage.get_json()["error"]["code"], "POLICY_NO_RSA_COVERAGE")
+        inactive = self._create_sample(policy_id="EXPIRED-303")
+        self.assertEqual(inactive.status_code, 422)
+        self.assertEqual(inactive.get_json()["error"]["code"], "POLICY_INACTIVE")
 
         # 2. Idempotent create
         r1 = self._create_sample(idem_key="idem-e2e-1")
@@ -228,7 +595,7 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
             req_ids.append(r.get_json()["request"]["request_id"])
 
         def try_assign(rid: str) -> int:
-            local_client = Client(self.app)
+            local_client = self._client_for_role("admin")
             resp = local_client.post(f"/api/v1/requests/{rid}/assign", json={"partner_id": "P-01"})
             return resp.status_code
 
@@ -248,6 +615,8 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
             llm_provider=self.llm,
         )
         degraded_client = Client(degraded_app)
+        admin_entry = next(item for item in self.settings.api_tokens if item["role"] == "admin")
+        degraded_client.environ_base["HTTP_AUTHORIZATION"] = f"Bearer {admin_entry['token']}"
 
         health = degraded_client.get("/api/v1/health/ready")
         self.assertEqual(health.status_code, 200)

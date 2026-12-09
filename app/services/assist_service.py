@@ -55,6 +55,19 @@ class AssistService:
         self.redis = redis_runtime
         self.cache_ttl_seconds = cache_ttl_seconds
 
+    @staticmethod
+    def _validate_idempotency_key(raw_key: str | None) -> str | None:
+        if raw_key is None:
+            return None
+        cleaned = raw_key.strip()
+        if not cleaned:
+            from app.domain.errors import ValidationAppError
+            raise ValidationAppError("Idempotency-Key header cannot be empty when provided.", details={"header": "Idempotency-Key"})
+        if len(cleaned) > 128:
+            from app.domain.errors import ValidationAppError
+            raise ValidationAppError("Idempotency-Key header must not exceed 128 characters.", details={"header": "Idempotency-Key", "max_length": 128})
+        return cleaned
+
     def list_policies(self) -> list[dict[str, Any]]:
         with self.db.read_connection() as conn:
             return self.repo.list_policies(conn)
@@ -105,13 +118,40 @@ class AssistService:
         pincode: str | None = None,
         issue_type: str | None = None,
     ) -> list[dict[str, Any]]:
-        norm_policy = policy_id.strip().upper() if policy_id else None
-        norm_status = status.strip().upper() if status else None
-        norm_pincode = pincode.strip() if pincode else None
+        from app.domain.errors import ValidationAppError
+        from app.domain.models import PINCODE_RE
+
+        norm_policy = policy_id.strip().upper() if policy_id and policy_id.strip() else None
+        norm_status = None
+        if status and status.strip():
+            candidate = status.strip().upper()
+            try:
+                norm_status = RequestStatus(candidate).value
+            except ValueError as exc:
+                raise ValidationAppError(
+                    f"Invalid status filter '{status}'.",
+                    details={"allowed_statuses": [item.value for item in RequestStatus]},
+                ) from exc
+
+        norm_pincode = None
+        if pincode and pincode.strip():
+            candidate = pincode.strip()
+            if not PINCODE_RE.match(candidate):
+                raise ValidationAppError(
+                    f"Invalid pincode filter '{pincode}'.",
+                    details={"pincode": pincode},
+                )
+            norm_pincode = candidate
+
         norm_issue = None
-        if issue_type:
+        if issue_type and issue_type.strip():
             lookup = {item.value.lower(): item.value for item in IssueType}
-            norm_issue = lookup.get(issue_type.strip().lower(), issue_type.strip())
+            norm_issue = lookup.get(issue_type.strip().lower())
+            if norm_issue is None:
+                raise ValidationAppError(
+                    f"Invalid issue_type filter '{issue_type}'.",
+                    details={"allowed_issue_types": list(lookup.values())},
+                )
 
         with self.db.read_connection() as conn:
             return self.repo.list_requests(
@@ -199,7 +239,7 @@ class AssistService:
         *,
         idempotency_key: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        cleaned_key = idempotency_key.strip() if idempotency_key else None
+        cleaned_key = self._validate_idempotency_key(idempotency_key)
         request_hash = _compute_payload_hash(payload.canonical_payload())
         now = utc_now()
 
@@ -211,7 +251,7 @@ class AssistService:
                     if existing_idem["request_hash"] != request_hash:
                         raise ConflictError(
                             "Idempotency-Key was already used with a different request payload.",
-                            error_code="IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD",
+                            error_code="IDEMPOTENCY_CONFLICT",
                             details={"idempotency_key": cleaned_key},
                         )
                     existing_request = self.repo.get_request(
@@ -242,7 +282,7 @@ class AssistService:
             if not policy["has_rsa_coverage"]:
                 raise BusinessRuleError(
                     f"Policy '{payload.policy_id}' does not include Roadside Assistance (RSA) coverage.",
-                    error_code="RSA_COVERAGE_MISSING",
+                    error_code="POLICY_NO_RSA_COVERAGE",
                     details={"policy_id": payload.policy_id, "has_rsa_coverage": False},
                 )
 
@@ -351,7 +391,7 @@ class AssistService:
             if locked_req["issue_type"] not in partner["supported_services"]:
                 raise BusinessRuleError(
                     f"Partner '{partner['partner_id']}' ({partner['name']}) does not support '{locked_req['issue_type']}' service.",
-                    error_code="PARTNER_SERVICE_MISMATCH",
+                    error_code="PARTNER_SERVICE_UNSUPPORTED",
                     details={
                         "partner_id": partner["partner_id"],
                         "request_issue_type": locked_req["issue_type"],

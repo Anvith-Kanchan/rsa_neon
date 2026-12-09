@@ -27,3 +27,15 @@
 | `POST /api/v1/intelligence/ask` | Grounded RAG assistant with inline citations and optional `request_id` context |
 | `POST /api/v1/intelligence/ingest` | Idempotently sync `knowledge_base/*.md` and backfill completed incidents |
 | `POST /api/v1/admin/reset` | Reset demo state (guarded by `ALLOW_DEMO_RESET=true`) |
+
+
+## Restored compatibility routes
+
+- `GET /api/v1/requests/<id>/history` returns `{history, count}`.
+- `POST /api/v1/requests/<id>/status` remains supported alongside `PATCH`.
+
+The existing error identifiers remain stable: `POLICY_NO_RSA_COVERAGE`, `PARTNER_SERVICE_UNSUPPORTED`, and `IDEMPOTENCY_CONFLICT`. Idempotency keys are rejected if blank or longer than 128 characters. JSON request bodies are limited to 64 KiB.
+
+## Authentication
+
+All API endpoints except liveness and static frontend resources require a Bearer token when `AUTH_ENABLED=true`. Customer tokens are policy-scoped. Dispatcher and admin privileges are documented in `docs/11-authentication-and-release-hardening.md`. Demo reset requires an admin token and `ALLOW_DEMO_RESET=true`; the setting defaults to false.

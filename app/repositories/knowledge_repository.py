@@ -128,6 +128,7 @@ class KnowledgeRepository:
         conn: Connection,
         *,
         query_embedding: list[float],
+        embedding_model: str,
         issue_type: str | None = None,
         pincode: str | None = None,
         status: str | None = None,
@@ -141,10 +142,12 @@ class KnowledgeRepository:
         clauses: list[str] = []
         params: dict[str, Any] = {
             "qvec": vec_literal,
+            "embedding_model": embedding_model,
             "limit": limit,
             "offset": offset,
         }
 
+        clauses.append("kc.embedding_model = :embedding_model")
         if source_type:
             clauses.append("kc.source_type = :source_type")
             params["source_type"] = source_type

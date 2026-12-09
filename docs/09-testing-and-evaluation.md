@@ -18,3 +18,10 @@
 
 ## Retrieval Relevance Evaluation
 Run `python scripts/evaluate_retrieval.py --k 3` against `tests/eval_dataset.json` (10 curated roadside operational queries covering battery basements, tyre blowouts, AWD/EV flatbeds, lockouts, monsoon hydro-lock, and cancellation rules). Outputs `mean_precision_at_k`, `mean_recall_at_k`, `mrr`, and `avg_latency_ms`.
+
+
+## Required CI checks
+
+The GitHub Actions workflow starts the pgvector PostgreSQL image and Redis, applies all Alembic revisions, runs the full unittest suite against those services, ingests the bundled SOP corpus, and executes the HNSW benchmark smoke test. The PostgreSQL+Redis integration class skips when `TEST_DATABASE_URL` is absent, so CI explicitly sets it and must not treat a skipped integration suite as a passing database test.
+
+The integration suite includes the original lifecycle, business-rule, idempotency, partner-capacity-one/two, concurrent duplicate request, same-request double-assignment, and assign/cancel race invariants, alongside Redis outage, outbox rollback, auth scope, and migration checks.
