@@ -41,6 +41,7 @@ MAX_JSON_BODY_BYTES = 64 * 1024
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 KNOWLEDGE_DIR = Path(__file__).resolve().parent.parent.parent / "knowledge_base"
 _SSE_STREAM_ID_RE = re.compile(r"^(?:\$|[0-9]+-[0-9]+)$")
+MAX_SSE_CONNECTIONS_PER_WORKER = 12
 
 
 def _format_pydantic_error(exc: ValidationError) -> ValidationAppError:
