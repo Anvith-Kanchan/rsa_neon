@@ -17,3 +17,8 @@ Operational assistance tickets necessarily contain customer PII (`contact_name`,
 - Set `ALLOW_DEMO_RESET=false` in staging and production.
 - Place an authenticated reverse proxy / API gateway in front of `/api/v1/*` with RBAC separating Customer vs Dispatcher vs Admin tokens.
 - Enable TLS (`sslmode=require`) for PostgreSQL and `rediss://` for Redis in cloud deployments.
+
+
+## Audit actor attribution
+
+The HTTP layer derives the audit actor from the authenticated token principal. Client-supplied `actor` fields are ignored for assignment, status transitions, and cancellation. Customer access is scoped to the policy bound to their token.

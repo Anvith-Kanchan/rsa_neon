@@ -393,6 +393,8 @@ class RoadsideAssistWSGIApp:
             payload = AssignPartnerInput.model_validate(raw_body)
         except ValidationError as exc:
             raise _format_pydantic_error(exc) from exc
+        principal = self._principal(request)
+        payload = payload.model_copy(update={"actor": f"{principal.role}:{principal.subject}"})
         return self._json_response({"request": self.service.assign_partner(request_id, payload)})
 
     def update_status(self, request: Request, request_id: str) -> Response:
@@ -401,6 +403,8 @@ class RoadsideAssistWSGIApp:
             payload = UpdateStatusInput.model_validate(raw_body)
         except ValidationError as exc:
             raise _format_pydantic_error(exc) from exc
+        principal = self._principal(request)
+        payload = payload.model_copy(update={"actor": f"{principal.role}:{principal.subject}"})
         return self._json_response({"request": self.service.update_status(request_id, payload)})
 
     def cancel_request(self, request: Request, request_id: str) -> Response:
@@ -411,6 +415,8 @@ class RoadsideAssistWSGIApp:
             payload = CancelRequestInput.model_validate(raw_body)
         except ValidationError as exc:
             raise _format_pydantic_error(exc) from exc
+        principal = self._principal(request)
+        payload = payload.model_copy(update={"actor": f"{principal.role}:{principal.subject}"})
         return self._json_response({"request": self.service.cancel_request(request_id, payload)})
 
     def events_recent(self, request: Request) -> Response:

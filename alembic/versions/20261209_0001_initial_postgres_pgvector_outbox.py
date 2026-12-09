@@ -184,7 +184,7 @@ def upgrade() -> None:
             chunk_index INTEGER NOT NULL CHECK (chunk_index >= 0),
             title TEXT NOT NULL,
             content TEXT NOT NULL,
-            metadata JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+            metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
             content_hash TEXT NOT NULL,
             embedding vector(384) NOT NULL,
             embedding_model TEXT NOT NULL,

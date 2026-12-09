@@ -23,3 +23,6 @@ All responses include request IDs, `X-Content-Type-Options`, `X-Frame-Options`, 
 ## Operational caveats
 
 The API token registry is a lightweight application-level mechanism for a demo/reference system, not a replacement for an enterprise identity provider, MFA, user lifecycle management, audit-grade credential rotation, or authorization policy reviews. Deploy behind TLS and a trusted reverse proxy. Ensure proxy configuration does not trust arbitrary client-supplied forwarding headers.
+
+
+All audit actor identity fields are derived server-side from the authenticated token principal; request-body `actor` values are not trusted.

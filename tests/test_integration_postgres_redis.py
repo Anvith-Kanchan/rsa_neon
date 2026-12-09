@@ -143,6 +143,7 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
             json={
                 "policy_id": "BASIC-202",
                 "vehicle_registration": "KA-01-AB-1234",
+                "contact_name": "Aarav Sharma",
                 "contact_phone": "+91-9876543210",
                 "issue_type": "Battery",
                 "pincode": "560102",
@@ -165,6 +166,9 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
             json={"status": "EN_ROUTE"},
         )
         self.assertEqual(moved.status_code, 200)
+        history_after_transition = self.client.get(f"/api/v1/requests/{req['request_id']}/history").get_json()["history"]
+        admin_subject = next(item["subject"] for item in self.settings.api_tokens if item["role"] == "admin")
+        self.assertEqual(history_after_transition[-1]["changed_by"], f"admin:{admin_subject}")
         old_history_contract = self.client.get(f"/api/v1/requests/{req['request_id']}/history")
         self.assertEqual(old_history_contract.status_code, 200)
         self.assertEqual(old_history_contract.get_json()["history"][-1]["new_status"], "EN_ROUTE")
