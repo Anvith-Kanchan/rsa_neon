@@ -661,7 +661,7 @@
   }
 
   async function loadAnalytics() {
-    const ids = ["analytics-kpis", "analytics-trends", "analytics-issues", "analytics-pincodes", "analytics-partners", "analytics-forecast"];
+    const ids = ["analytics-kpis", "analytics-trends", "analytics-issues", "analytics-pincodes", "analytics-partners", "analytics-coverage", "analytics-forecast"];
     const targets = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
     targets["analytics-kpis"].innerHTML = '<div class="empty-state">Loading PostgreSQL metrics...</div>';
     const params = new URLSearchParams();
@@ -670,15 +670,16 @@
     if (dateFrom) params.set("date_from", dateFrom);
     if (dateTo) params.set("date_to", dateTo);
     const query = params.toString() ? `?${params.toString()}` : "";
-    const [overview, trends, issues, pincodes, partners, forecast] = await Promise.all([
+    const [overview, trends, issues, pincodes, partners, coverage, forecast] = await Promise.all([
       apiRequest("/api/v1/analytics/overview"),
       apiRequest(`/api/v1/analytics/demand/trends${query}`),
       apiRequest(`/api/v1/analytics/demand/issues${query}`),
       apiRequest(`/api/v1/analytics/demand/pincodes${query}`),
       apiRequest("/api/v1/analytics/partners/workload"),
+      apiRequest("/api/v1/analytics/coverage"),
       apiRequest(`/api/v1/analytics/forecast${dateTo ? `?date_to=${encodeURIComponent(dateTo)}` : ""}`),
     ]);
-    const failed = [overview, trends, issues, pincodes, partners, forecast].find((item) => !item.ok);
+    const failed = [overview, trends, issues, pincodes, partners, coverage, forecast].find((item) => !item.ok);
     if (failed) {
       const message = failed.data?.error?.message || "Unable to load analytics. Check your dispatcher/admin token and API health.";
       ids.forEach((id) => { targets[id].innerHTML = `<div class="empty-state">${esc(message)}</div>`; });
@@ -716,6 +717,11 @@
       <table class="data-table analytics-table"><thead><tr><th>Partner</th><th>Coverage</th><th>Active</th><th>Available</th><th>Current use</th></tr></thead><tbody>
       ${partnerItems.map((x) => `<tr><td><strong>${esc(x.partner_id)}</strong><div class="muted">${esc(x.name)}</div></td><td>${esc((x.supported_pincodes || []).join(", "))}</td><td>${esc(x.active_assignments)} / ${esc(x.capacity)}</td><td>${esc(x.available_capacity)}</td><td>${esc(x.current_utilisation_percent)}%</td></tr>`).join("")}</tbody></table>`
       : '<div class="empty-state">No service partners are configured.</div>';
+    const coverageItems = coverage.data.items || [];
+    targets["analytics-coverage"].innerHTML = coverageItems.length ? `
+      <table class="data-table analytics-table"><thead><tr><th>Pincode</th><th>Issue</th><th>Requests (28d)</th><th>Eligible partners now</th><th>Coverage</th></tr></thead><tbody>
+      ${coverageItems.map((x) => `<tr><td>${esc(x.pincode)}</td><td>${esc(x.issue_type)}</td><td>${esc(x.requests_last_28_days)}</td><td>${esc(x.eligible_partner_count)}</td><td>${esc(x.coverage_status.replaceAll("_", " "))}</td></tr>`).join("")}</tbody></table>`
+      : '<div class="empty-state">No historical demand in the last 28 days to compare with partner coverage.</div>';
     const forecastItems = (forecast.data.items || []).filter((x) => x.status === "forecast");
     targets["analytics-forecast"].innerHTML = forecastItems.length ? `
       <p class="muted">${esc(forecast.data.method)} · ${esc(forecast.data.horizon_days)}-day horizon. Only series meeting the minimum history threshold are forecast.</p>
