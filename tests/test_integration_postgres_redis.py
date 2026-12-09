@@ -164,6 +164,9 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
     def test_sse_slow_clients_hold_bounded_slots_and_disconnects_release_them(self) -> None:
         from werkzeug.wrappers import Request
 
+        # Isolate this capacity test from any deliberately interrupted streams in other tests.
+        self.app._sse_slots = threading.BoundedSemaphore(12)
+
         def open_stream():
             return self.app.events_stream(Request.from_values(path="/api/v1/events/stream"))
 
@@ -175,9 +178,9 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
 
         open_responses = []
         try:
-            for _ in range(12):
+            for index in range(12):
                 response = open_stream()
-                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.status_code, 200, f"connection {index + 1} rejected unexpectedly")
                 next(iter(response.response))
                 open_responses.append(response)
             overloaded = open_stream()
