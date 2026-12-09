@@ -90,7 +90,9 @@ jobs:
 
       - name: Validate frontend JavaScript syntax
         run: node --check app/frontend/app.js
-\n      - name: Run frontend workflow smoke tests\n        run: node --test tests/frontend_smoke.test.cjs\n
+
+      - name: Run frontend workflow smoke tests
+        run: node --test tests/frontend_smoke.test.cjs
       - name: Run full unit and PostgreSQL/Redis integration suite
         run: docker compose exec -T api python -m unittest discover -s tests -v
 
