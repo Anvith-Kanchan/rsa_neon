@@ -41,6 +41,11 @@ services:
       API_TOKENS_JSON_FILE: /run/secrets/api_tokens_json
     networks: [backend]
     secrets: [migration_database_url, redis_url, api_tokens_json]
+    read_only: true
+    tmpfs: [/tmp:rw,noexec,nosuid,size=32m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    command: ["sh", "-c", "alembic upgrade head && python scripts/apply_runtime_db_grants.py"]
   api:
     volumes: !override
       - rsa_prod_hf_cache:/home/appuser/.cache/huggingface

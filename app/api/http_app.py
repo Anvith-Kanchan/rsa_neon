@@ -725,6 +725,12 @@ class RoadsideAssistWSGIApp:
         return self._json_response(payload, headers={"X-Analytics-Cache": "MISS"})
 
     def analytics_demo(self, request: Request) -> Response:
+        if self.settings.environment == "production":
+            raise AppError(
+                "Synthetic analytics are disabled in the production environment.",
+                status_code=404,
+                error_code="NOT_FOUND",
+            )
         return self._cached_analytics_response(request, self.demo_analytics.dashboard, ttl_seconds=60)
 
 

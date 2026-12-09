@@ -152,6 +152,15 @@
     document.getElementById("btn-disconnect").hidden = false;
     document.getElementById("btn-reset-demo").hidden = !session.demo_reset_enabled;
     document.getElementById("btn-test-replay").hidden = !session.demo_tools_enabled;
+    const analyticsMode = document.getElementById("analytics-data-mode");
+    if (analyticsMode) {
+      const demoOption = analyticsMode.querySelector('option[value="demo"]');
+      if (demoOption) {
+        demoOption.hidden = !session.demo_tools_enabled;
+        demoOption.disabled = !session.demo_tools_enabled;
+      }
+      analyticsMode.value = session.demo_tools_enabled ? "demo" : "live";
+    }
     document.querySelectorAll(".demo-only").forEach((element) => { element.hidden = !session.demo_tools_enabled; });
     document.getElementById("idempotency-box").hidden = !session.demo_tools_enabled;
     const sessionPill = document.getElementById("session-pill");
