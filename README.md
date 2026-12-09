@@ -65,6 +65,10 @@ python -m app.workers.outbox_publisher
 python -m app.workers.event_consumer
 ```
 
+## Production deployment and security
+
+For the hardened Compose profile, separate PostgreSQL roles, Redis ACL, file-mounted secrets, network segmentation, and the OWASP-aligned security baseline, follow [Production Deployment](docs/PRODUCTION_DEPLOYMENT.md) and [Production Security Baseline](docs/PRODUCTION_SECURITY_BASELINE.md). Do not deploy the development Compose profile as-is to the public internet.
+
 ## SQLite to PostgreSQL Migration
 ```bash
 # Dry-run validation
@@ -104,6 +108,8 @@ See `docs/` for complete architectural, operational, security, and scalability d
 - `docs/09-testing-and-evaluation.md`
 - `docs/10-scalability-and-evolution.md`
 - `docs/11-authentication-and-release-hardening.md`
+- `docs/PRODUCTION_SECURITY_BASELINE.md`
+- `docs/PRODUCTION_DEPLOYMENT.md`
 - `docs/LIVE_DISPATCH_CENTRE.md`
 - `docs/INCIDENT_EXPLORER.md`
 - `docs/OPERATIONS_ASSISTANT.md`

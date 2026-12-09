@@ -21,7 +21,12 @@ services:
       - rsa_prod_redisdata:/data
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--protected-mode", "yes", "--aclfile", "/run/secrets/redis_users_acl"]
     networks: [backend]
-    secrets: [redis_users_acl]
+    secrets: [redis_users_acl, redis_password]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$(cat /run/secrets/redis_password)\" redis-cli --user rsa_app ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
   migrate:
     environment:
       APP_ENV: production
@@ -59,6 +64,13 @@ services:
     restart: unless-stopped
     networks: [edge, backend, egress]
     secrets: [api_database_url, redis_url, api_tokens_json]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
   outbox-publisher:
     environment:
       APP_ENV: production
@@ -76,6 +88,13 @@ services:
     security_opt: [no-new-privileges:true]
     networks: [backend]
     secrets: [worker_database_url, redis_url, api_tokens_json]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
   event-worker:
     volumes: !override
       - rsa_prod_hf_cache:/home/appuser/.cache/huggingface
@@ -94,6 +113,13 @@ services:
     security_opt: [no-new-privileges:true]
     networks: [backend, egress]
     secrets: [worker_database_url, redis_url, api_tokens_json]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 networks:
   backend:
     name: rsa-production-backend
@@ -126,6 +152,8 @@ secrets:
     file: ${RSA_API_TOKENS_JSON_FILE:?Set RSA_API_TOKENS_JSON_FILE}
   redis_users_acl:
     file: ${RSA_REDIS_ACL_FILE:?Set RSA_REDIS_ACL_FILE}
+  redis_password:
+    file: ${RSA_REDIS_PASSWORD_FILE:?Set RSA_REDIS_PASSWORD_FILE}
 
 volumes:
   rsa_prod_pgdata:

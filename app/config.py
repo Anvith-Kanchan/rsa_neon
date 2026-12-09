@@ -146,6 +146,8 @@ class Settings:
             expires_at = str(item.get("expires_at", "")).strip()
             if role not in {"admin", "dispatcher", "customer"} or not subject:
                 raise ValueError("API token entries require a valid role and subject.")
+            if environment == "production" and token:
+                raise ValueError("Production API token entries must omit plaintext token fields.")
             if environment == "production" and not re.fullmatch(r"[0-9a-f]{64}", token_hash):
                 raise ValueError("Production API_TOKENS_JSON must store SHA-256 token_hash values, never plaintext tokens.")
             if token_hash:
@@ -187,6 +189,10 @@ class Settings:
             })
         if environment == "production" and not any(token["role"] == "admin" for token in api_tokens):
             raise ValueError("Production API_TOKENS_JSON must contain at least one admin token.")
+        rate_limit_per_minute = int(_env_value("RATE_LIMIT_REQUESTS_PER_MINUTE", "120"))
+        api_rate_limit_per_minute = int(_env_value("API_RATE_LIMIT_REQUESTS_PER_MINUTE", "240"))
+        if environment == "production" and (rate_limit_per_minute <= 0 or api_rate_limit_per_minute <= 0):
+            raise ValueError("Production rate limits must be positive; zero disables the limiter.")
         embedding_dimensions = int(os.getenv("EMBEDDING_DIMENSIONS", "384"))
         if embedding_dimensions != 384:
             raise ValueError("This Alembic schema is fixed at vector(384). Changing EMBEDDING_DIMENSIONS requires a dedicated schema migration and reindex.")
@@ -216,7 +222,7 @@ class Settings:
             redis_consumer_group=os.getenv("REDIS_CONSUMER_GROUP", "rsa-intelligence-workers"),
             redis_consumer_name=os.getenv("REDIS_CONSUMER_NAME", "worker-1"),
             redis_cache_ttl_seconds=int(os.getenv("REDIS_CACHE_TTL_SECONDS", "15")),
-            rate_limit_requests_per_minute=int(os.getenv("RATE_LIMIT_REQUESTS_PER_MINUTE", "120")),
+            rate_limit_requests_per_minute=rate_limit_per_minute,
             outbox_poll_interval_seconds=float(os.getenv("OUTBOX_POLL_INTERVAL_SECONDS", "1.0")),
             outbox_batch_size=int(os.getenv("OUTBOX_BATCH_SIZE", "50")),
             outbox_max_backoff_seconds=int(os.getenv("OUTBOX_MAX_BACKOFF_SECONDS", "60")),
@@ -240,6 +246,6 @@ class Settings:
             log_level=_env_value("LOG_LEVEL", "INFO").upper(),
             environment=environment,
             enable_hsts=_env_bool("ENABLE_HSTS", environment == "production"),
-            api_rate_limit_requests_per_minute=int(_env_value("API_RATE_LIMIT_REQUESTS_PER_MINUTE", "240")),
+            api_rate_limit_requests_per_minute=api_rate_limit_per_minute,
             trusted_proxy_hops=trusted_proxy_hops,
         )
