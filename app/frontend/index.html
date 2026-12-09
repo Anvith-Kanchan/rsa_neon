@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ACKO Roadside Assistance Neon — Dispatch &amp; Intelligence</title>
+  <meta name="theme-color" content="#f3f0e8" />
+  <meta name="description" content="Secure roadside assistance intake, live dispatch operations and grounded service intelligence." />
+  <title>Roadside Assist — Dispatch &amp; Intelligence</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -13,14 +15,15 @@
         <span class="brand-mark" aria-hidden="true">RA</span>
         <div>
           <h1 class="brand-title">ACKO Roadside Assistance Neon</h1>
-          <p class="brand-subtitle">PostgreSQL Dispatch &amp; Audit · Redis Streams · pgvector Intelligence</p>
+          <p class="brand-subtitle">Roadside operations · Secure dispatch · Live service intelligence</p>
         </div>
       </div>
 
-      <nav class="workspace-tabs" role="tablist" aria-label="Workspace Switcher">
+      <nav id="workspace-tabs" class="workspace-tabs" role="tablist" aria-label="Workspace Switcher" hidden>
         <button
           type="button"
           class="tab-btn active"
+          hidden
           role="tab"
           aria-selected="true"
           data-tab="customer"
@@ -32,6 +35,7 @@
           type="button"
           class="tab-btn"
           role="tab"
+          hidden
           aria-selected="false"
           data-tab="dispatcher"
           id="tab-dispatcher"
@@ -61,18 +65,56 @@
       </nav>
 
       <div class="topbar-actions">
-        <label class="sr-only" for="access-token">API access token</label>
-        <input id="access-token" class="input-sm" type="password" autocomplete="off" placeholder="Paste API access token" aria-label="API access token" />
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-save-token">Use token</button>
-        <span id="health-pill" class="health-pill" title="PostgreSQL and Redis status">Checking...</span>
-        <span id="sse-pill" class="health-pill">SSE: Connecting...</span>
-        <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-demo">Reset Demo Data</button>
+        <label class="sr-only" for="access-token">Short-lived API bearer token</label>
+        <input id="access-token" class="input-sm token-input" type="password" autocomplete="off" spellcheck="false" placeholder="Short-lived API token" aria-label="API access token" />
+        <button type="button" class="btn btn-primary btn-sm" id="btn-save-token">Connect</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-disconnect" hidden>Disconnect</button>
+        <span id="health-pill" class="health-pill" title="Public API liveness">Checking...</span>
+        <span id="session-pill" class="health-pill" title="Authenticated workspace">Locked</span>
+        <span id="sse-pill" class="health-pill" hidden>SSE: Connecting...</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-demo" hidden>Reset Demo Data</button>
       </div>
     </div>
   </header>
 
   <main class="container">
     <div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+    <section id="auth-gate" class="auth-gate card" aria-labelledby="auth-gate-title">
+      <div class="auth-gate-mark" aria-hidden="true">↗</div>
+      <p class="eyebrow">SECURE WORKSPACE</p>
+      <h2 id="auth-gate-title">Connect to your operations workspace.</h2>
+      <p>Use a short-lived API token issued for your role. Access is limited to the workspaces and records your token is allowed to reach.</p>
+      <div class="auth-gate-foot"><span class="security-dot"></span> Bearer token · Session-only storage · Role-scoped access</div>
+    </section>
+
+    <section id="hero-shell" class="road-hero" aria-labelledby="hero-title" hidden>
+      <div class="hero-topline"><span>ROAD ASSIST / OPERATIONS</span><span>BUILT FOR THE UNEXPECTED</span></div>
+      <div class="hero-main">
+        <div class="hero-copy">
+          <p class="eyebrow">RELIABLE SUPPORT, CLEARLY COORDINATED</p>
+          <h2 id="hero-title">Every journey deserves <span>backup.</span></h2>
+          <p class="hero-description">When the drive does not go to plan, get the right support moving with a clear request, a connected dispatch team and a live service trail.</p>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary" data-hero-tab="customer">Request roadside help <span aria-hidden="true">↗</span></button>
+            <span class="hero-note">One request. One accountable timeline.</span>
+          </div>
+        </div>
+        <div class="hero-art" aria-label="Abstract route illustration showing a connected roadside assistance journey">
+          <div class="hero-route"></div>
+          <div class="hero-orbit orbit-one"></div><div class="hero-orbit orbit-two"></div>
+          <div class="hero-shield"><span>RA</span><small>CONNECTED</small></div>
+          <div class="hero-float hero-float-top"><span class="security-dot"></span><span>DISPATCH NETWORK</span><strong>Ready to coordinate</strong></div>
+          <div class="hero-float hero-float-bottom"><span class="hero-float-icon">↗</span><span>REQUEST STATUS</span><strong>One clear service trail</strong></div>
+        </div>
+      </div>
+      <div class="hero-services" aria-label="Supported roadside services">
+        <div><span>01</span><strong>Battery</strong><small>Jumpstart</small></div>
+        <div><span>02</span><strong>Tyre</strong><small>Repair &amp; spare</small></div>
+        <div><span>03</span><strong>Towing</strong><small>Recovery</small></div>
+        <div><span>04</span><strong>Lockout</strong><small>Entry support</small></div>
+      </div>
+    </section>
 
     <!-- ==================== CUSTOMER WORKSPACE ==================== -->
     <section id="view-customer" class="workspace active" role="tabpanel" aria-labelledby="tab-customer">
@@ -86,7 +128,7 @@
             </div>
           </div>
 
-          <div class="quick-fill-bar">
+          <div class="quick-fill-bar demo-only">
             <span class="quick-label">Seed Policies:</span>
             <button type="button" class="chip chip-ok" data-fill-policy="RSA-101">RSA-101 (Active + RSA)</button>
             <button type="button" class="chip chip-warn" data-fill-policy="BASIC-202">BASIC-202 (No RSA)</button>
@@ -96,22 +138,22 @@
           <form id="customer-request-form" class="form-grid" novalidate>
             <div class="field">
               <label for="input-policy-id">Policy ID <span class="req">*</span></label>
-              <input id="input-policy-id" name="policy_id" type="text" value="RSA-101" placeholder="e.g. RSA-101" required />
+              <input id="input-policy-id" name="policy_id" type="text" value="" placeholder="Enter your policy ID" required />
             </div>
 
             <div class="field">
               <label for="input-vehicle">Vehicle Registration <span class="req">*</span></label>
-              <input id="input-vehicle" name="vehicle_registration" type="text" value="KA-01-AB-1234" placeholder="e.g. KA-01-AB-1234" required />
+              <input id="input-vehicle" name="vehicle_registration" type="text" value="" placeholder="Vehicle registration" required />
             </div>
 
             <div class="field">
               <label for="input-contact-name">Contact Name <span class="req">*</span></label>
-              <input id="input-contact-name" name="contact_name" type="text" value="Aarav Sharma" placeholder="Full name" required />
+              <input id="input-contact-name" name="contact_name" type="text" value="" placeholder="Full name" required />
             </div>
 
             <div class="field">
               <label for="input-contact-phone">Contact Phone <span class="req">*</span></label>
-              <input id="input-contact-phone" name="contact_phone" type="tel" value="+91-9876543210" placeholder="+91-9876543210" required />
+              <input id="input-contact-phone" name="contact_phone" type="tel" value="" placeholder="+91 contact number" required />
             </div>
 
             <div class="field">
@@ -126,9 +168,9 @@
 
             <div class="field">
               <label for="input-pincode">Location Pincode <span class="req">*</span></label>
-              <input id="input-pincode" name="pincode" type="text" value="560102" maxlength="6" inputmode="numeric" placeholder="6-digit pincode" required />
-              <div class="field-hint">
-                Seeded pincodes:
+              <input id="input-pincode" name="pincode" type="text" value="" maxlength="6" inputmode="numeric" placeholder="6-digit pincode" required />
+              <div class="field-hint demo-only">
+                Demo pincodes:
                 <button type="button" class="link-btn" data-fill-pincode="560102">560102</button>,
                 <button type="button" class="link-btn" data-fill-pincode="560103">560103</button>,
                 <button type="button" class="link-btn" data-fill-pincode="560034">560034</button>,
@@ -171,7 +213,7 @@
               <p class="muted">Track live dispatch progress or cancel an eligible request (OPEN / ASSIGNED).</p>
             </div>
             <div class="inline-controls">
-              <input id="customer-filter-policy" type="text" value="RSA-101" placeholder="Policy ID" aria-label="Filter history by Policy ID" class="input-sm" />
+              <input id="customer-filter-policy" type="text" value="" placeholder="Policy ID" aria-label="Filter history by Policy ID" class="input-sm" />
               <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-customer">Load History</button>
             </div>
           </div>

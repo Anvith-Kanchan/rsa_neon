@@ -3,6 +3,7 @@
 
   const state = {
     activeTab: "customer",
+    principal: null,
     selectedRequestId: null,
     dispatcherRequests: [],
     partners: [],
@@ -68,6 +69,9 @@
       ...options,
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
     });
     const text = await resp.text();
     let data = {};
@@ -125,19 +129,76 @@
     const pill = document.getElementById("health-pill");
     try {
       const res = await apiRequest("/api/v1/health");
-      if (res.ok && res.data.dependencies?.postgres?.status === "up") {
-        pill.textContent = res.data.dependencies.redis.status === "up"
-          ? "PostgreSQL + Redis Online"
-          : "PostgreSQL Online · Redis Degraded";
-        pill.className = "health-pill ok";
-      } else {
-        pill.textContent = "Backend Unavailable";
-        pill.className = "health-pill err";
-      }
+      pill.textContent = res.ok && res.data.status === "alive" ? "API Available" : "API Unavailable";
+      pill.className = res.ok && res.data.status === "alive" ? "health-pill ok" : "health-pill err";
     } catch {
-      pill.textContent = "Offline";
+      pill.textContent = "API Offline";
       pill.className = "health-pill err";
     }
+  }
+
+  function applyWorkspaceAccess(session) {
+    state.principal = session;
+    const allowed = new Set(session.workspaces || []);
+    document.querySelectorAll(".tab-btn").forEach((button) => {
+      const visible = allowed.has(button.getAttribute("data-tab"));
+      button.hidden = !visible;
+      button.setAttribute("aria-hidden", String(!visible));
+    });
+    document.getElementById("workspace-tabs").hidden = allowed.size === 0;
+    document.getElementById("auth-gate").hidden = allowed.size > 0;
+    document.getElementById("hero-shell").hidden = !allowed.has("customer") || state.activeTab !== "customer";
+    document.getElementById("btn-save-token").textContent = "Reconnect";
+    document.getElementById("btn-disconnect").hidden = false;
+    document.getElementById("btn-reset-demo").hidden = !session.demo_reset_enabled;
+    document.getElementById("btn-test-replay").hidden = !session.demo_tools_enabled;
+    document.querySelectorAll(".demo-only").forEach((element) => { element.hidden = !session.demo_tools_enabled; });
+    document.getElementById("idempotency-box").hidden = !session.demo_tools_enabled;
+    const sessionPill = document.getElementById("session-pill");
+    sessionPill.textContent = session.role.toUpperCase() + " · CONNECTED";
+    sessionPill.className = "health-pill ok";
+    const policyInput = document.getElementById("input-policy-id");
+    if (session.role === "customer" && session.policy_id) {
+      policyInput.value = session.policy_id;
+      policyInput.readOnly = true;
+      document.getElementById("customer-filter-policy").value = session.policy_id;
+    } else {
+      policyInput.readOnly = false;
+    }
+  }
+
+  async function refreshSession() {
+    const response = await apiRequest("/api/v1/session");
+    if (!response.ok) {
+      state.principal = null;
+      document.getElementById("workspace-tabs").hidden = true;
+      document.getElementById("auth-gate").hidden = false;
+      document.getElementById("hero-shell").hidden = true;
+      document.querySelectorAll(".workspace").forEach((workspace) => workspace.classList.remove("active"));
+      document.getElementById("btn-disconnect").hidden = true;
+      document.getElementById("btn-reset-demo").hidden = true;
+      document.getElementById("sse-pill").hidden = true;
+      const sessionPill = document.getElementById("session-pill");
+      sessionPill.textContent = "Locked";
+      sessionPill.className = "health-pill";
+      return false;
+    }
+    applyWorkspaceAccess(response.data);
+    const firstTab = (response.data.workspaces || [])[0];
+    if (firstTab) switchTab(firstTab);
+    return true;
+  }
+
+  async function disconnectSession() {
+    if (state.sse) state.sse.close();
+    state.sse = null;
+    sessionStorage.removeItem("rsa_access_token");
+    document.getElementById("access-token").value = "";
+    state.assistantHistory = [];
+    state.selectedIncidentIds = [];
+    await refreshSession();
+    document.getElementById("btn-save-token").textContent = "Connect";
+    showToast("Disconnected. The session token was cleared from this tab.", "info");
   }
 
   async function resetDemoData() {
@@ -705,6 +766,7 @@
   // ==================== NAVIGATION & EVENTS ====================
 
   function switchTab(tab) {
+    if (!state.principal || !(state.principal.workspaces || []).includes(tab)) return;
     state.activeTab = tab;
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       const isActive = btn.getAttribute("data-tab") === tab;
@@ -715,13 +777,10 @@
     document.getElementById("view-dispatcher").classList.toggle("active", tab === "dispatcher");
     document.getElementById("view-intelligence").classList.toggle("active", tab === "intelligence");
     document.getElementById("view-analytics").classList.toggle("active", tab === "analytics");
-    if (tab === "dispatcher") {
-      loadDispatcherData();
-    } else if (tab === "customer") {
-      loadCustomerRequests();
-    } else if (tab === "analytics") {
-      loadAnalytics();
-    }
+    document.getElementById("hero-shell").hidden = tab !== "customer";
+    if (tab === "dispatcher") loadDispatcherData();
+    else if (tab === "customer") loadCustomerRequests();
+    else if (tab === "analytics") loadAnalytics();
   }
 
   async function runIntelligenceSearch(evt) {
@@ -1057,15 +1116,21 @@
     document.getElementById("btn-save-token").addEventListener("click", async () => {
       const token = tokenInput.value.trim();
       if (!token) {
-        sessionStorage.removeItem("rsa_access_token");
-        showToast("Access token cleared from this browser session.", "info");
-      } else {
-        sessionStorage.setItem("rsa_access_token", token);
-        showToast("Access token saved for this browser session.", "ok");
+        showToast("Paste an access token to connect.", "info");
+        return;
       }
-      await checkHealth();
-      await Promise.allSettled([loadCustomerRequests(), loadDispatcherData()]);
+      sessionStorage.setItem("rsa_access_token", token);
+      if (!(await refreshSession())) {
+        sessionStorage.removeItem("rsa_access_token");
+        showToast("Token rejected or expired. Request a valid token from your administrator.", "err");
+        return;
+      }
+      showToast("Connected as " + state.principal.role + ".", "ok");
       connectSSE();
+    });
+    document.getElementById("btn-disconnect").addEventListener("click", disconnectSession);
+    document.querySelectorAll("[data-hero-tab]").forEach((button) => {
+      button.addEventListener("click", () => switchTab(button.getAttribute("data-hero-tab")));
     });
 
     document.getElementById("btn-new-key").addEventListener("click", () => {
@@ -1120,7 +1185,7 @@
     document.getElementById("btn-ingest-kb").addEventListener("click", ingestIntelligenceKnowledge);
     document.getElementById("btn-compare-incidents").addEventListener("click", compareSelectedIncidents);
     document.getElementById("btn-refresh-analytics").addEventListener("click", loadAnalytics);
-  document.getElementById("analytics-data-mode")?.addEventListener("change", loadAnalytics);
+    document.getElementById("analytics-data-mode")?.addEventListener("change", loadAnalytics);
     ["analytics-date-from", "analytics-date-to"].forEach((id) => {
       document.getElementById(id).addEventListener("change", loadAnalytics);
     });
@@ -1130,8 +1195,12 @@
     document.getElementById("input-idempotency-key").value = generateKey();
     bindEvents();
     await checkHealth();
-    await Promise.all([loadCustomerRequests(), loadDispatcherData()]);
-    connectSSE();
+    if (sessionStorage.getItem("rsa_access_token")) {
+      if (await refreshSession()) connectSSE();
+      else sessionStorage.removeItem("rsa_access_token");
+    } else {
+      await refreshSession();
+    }
   }
 
   document.addEventListener("DOMContentLoaded", init);
