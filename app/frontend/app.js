@@ -6,6 +6,7 @@
     selectedRequestId: null,
     dispatcherRequests: [],
     partners: [],
+    assistantHistory: [],
     sse: null,
   };
 
@@ -797,6 +798,26 @@
     }
   }
 
+  function renderAssistantHistory(output) {
+    output.innerHTML = state.assistantHistory.map((entry, index) => `
+      <section class="assistant-turn">
+        <p><strong>Dispatcher question ${index + 1}</strong></p>
+        <div class="assistant-question">${esc(entry.question)}</div>
+        <p class="muted">Mode: <strong>${esc(entry.mode)}</strong> (${esc(entry.model)}) · ${esc(entry.latency_ms)}ms</p>
+        <div class="intelligence-answer">${esc(entry.answer)}</div>
+        ${entry.citations.map((citation) => `
+          <article class="intelligence-result">
+            <div class="intelligence-result-head">
+              <strong>${esc(citation.citation_tag)} ${esc(citation.title)}</strong>
+              <span class="badge badge-COMPLETED">Similarity ${esc(citation.similarity)}</span>
+            </div>
+            <p>${esc(citation.excerpt)}</p>
+          </article>
+        `).join("")}
+      </section>
+    `).join("");
+  }
+
   async function askIntelligenceAssistant(evt) {
     evt.preventDefault();
     const output = document.getElementById("ask-output");
@@ -812,19 +833,16 @@
         },
       });
       if (!res.ok) throw new Error(res.data?.error?.message || "Assistant request failed.");
-      output.innerHTML = `
-        <p class="muted">Mode: <strong>${esc(res.data.mode)}</strong> (${esc(res.data.llm_model)}) · ${esc(res.data.latency_ms)}ms</p>
-        <div class="intelligence-answer">${esc(res.data.answer)}</div>
-        ${(res.data.citations || []).map((citation) => `
-          <article class="intelligence-result">
-            <div class="intelligence-result-head">
-              <strong>${esc(citation.citation_tag)} ${esc(citation.title)}</strong>
-              <span class="badge badge-COMPLETED">Similarity ${esc(citation.similarity)}</span>
-            </div>
-            <p>${esc(citation.excerpt)}</p>
-          </article>
-        `).join("")}
-      `;
+      state.assistantHistory.push({
+        question: document.getElementById("a-question").value,
+        answer: res.data.answer,
+        mode: res.data.mode,
+        model: res.data.llm_model,
+        latency_ms: res.data.latency_ms,
+        citations: res.data.citations || [],
+      });
+      if (state.assistantHistory.length > 20) state.assistantHistory.shift();
+      renderAssistantHistory(output);
     } catch (error) {
       output.innerHTML = `<p class="result-banner err">${esc(error.message)}</p>`;
     }
