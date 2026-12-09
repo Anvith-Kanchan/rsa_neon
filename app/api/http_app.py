@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from pydantic import ValidationError
+from redis.exceptions import RedisError
 from werkzeug.exceptions import HTTPException
 from werkzeug.routing import Map, Rule
 from werkzeug.wrappers import Request, Response
@@ -43,6 +44,7 @@ MAX_JSON_BODY_BYTES = 64 * 1024
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 KNOWLEDGE_DIR = Path(__file__).resolve().parent.parent.parent / "knowledge_base"
 _SSE_STREAM_ID_RE = re.compile(r"^(?:\$|[0-9]+-[0-9]+)$")
+_SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
 MAX_SSE_CONNECTIONS_PER_WORKER = 12
 
 
@@ -156,6 +158,7 @@ class RoadsideAssistWSGIApp:
                 Rule("/api/v1/health", endpoint="health", methods=["GET"]),
                 Rule("/api/v1/health/live", endpoint="health_live", methods=["GET"]),
                 Rule("/api/v1/health/ready", endpoint="health_ready", methods=["GET"]),
+                Rule("/api/v1/session", endpoint="session_info", methods=["GET"]),
                 Rule("/api/v1/ops/metrics", endpoint="ops_metrics", methods=["GET"]),
                 Rule("/api/v1/policies", endpoint="list_policies", methods=["GET"]),
                 Rule("/api/v1/policies/<policy_id>", endpoint="get_policy", methods=["GET"]),
@@ -216,6 +219,8 @@ class RoadsideAssistWSGIApp:
         raw_bytes = request.get_data(cache=False, as_text=False)
         if len(raw_bytes) > MAX_JSON_BODY_BYTES:
             raise AppError("Request payload exceeds maximum allowed size (64 KB).", status_code=413, error_code="PAYLOAD_TOO_LARGE")
+        if request.mimetype != "application/json" and not (request.mimetype and request.mimetype.endswith("+json")):
+            raise AppError("Content-Type must be application/json.", status_code=415, error_code="UNSUPPORTED_MEDIA_TYPE")
         try:
             raw = raw_bytes.decode("utf-8")
         except UnicodeDecodeError as exc:
@@ -250,7 +255,8 @@ class RoadsideAssistWSGIApp:
         request.environ["rsa.principal"] = principal
         access = {
             "health": {"admin", "dispatcher", "customer"},
-            "health_ready": {"admin", "dispatcher", "customer"},
+            "health_ready": {"admin"},
+            "session_info": {"admin", "dispatcher", "customer"},
             "ops_metrics": {"admin"},
             "list_policies": {"admin", "dispatcher"},
             "get_policy": {"admin", "dispatcher"},
@@ -286,19 +292,32 @@ class RoadsideAssistWSGIApp:
         if allowed is None:
             raise AppError("No authorization policy is defined for this endpoint.", status_code=403, error_code="FORBIDDEN")
         require_roles(principal, *sorted(allowed))
+        self._enforce_rate_limit(request, "api", limit=self.settings.api_rate_limit_requests_per_minute)
 
     def _enforce_policy_scope(self, request: Request, *, policy_id: str) -> None:
         principal = self._principal(request)
         if principal.role == "customer" and (not principal.policy_id or policy_id.strip().upper() != principal.policy_id):
             raise ForbiddenError("Customer access is restricted to the policy associated with the access token.")
 
-    def _enforce_rate_limit(self, request: Request, bucket_suffix: str) -> None:
-        client_ip = (request.remote_addr or "local").split(",")[0].strip()
-        allowed, remaining, window_s = self.redis.check_rate_limit(
-            bucket=f"{client_ip}:{bucket_suffix}",
-            limit=self.settings.rate_limit_requests_per_minute,
-            window_seconds=60,
-        )
+    def _enforce_rate_limit(
+        self, request: Request, bucket_suffix: str, *, limit: int | None = None
+    ) -> None:
+        # Do not trust X-Forwarded-For unless a trusted proxy layer explicitly normalizes REMOTE_ADDR.
+        client_ip = (request.remote_addr or "local").strip()[:64]
+        try:
+            allowed, remaining, window_s = self.redis.check_rate_limit(
+                bucket=f"{client_ip}:{bucket_suffix}",
+                limit=limit if limit is not None else self.settings.rate_limit_requests_per_minute,
+                window_seconds=60,
+                fail_closed=self.settings.environment == "production",
+            )
+        except RedisError as exc:
+            logger.error("rate_limiter_unavailable route=%s", request.path)
+            raise AppError(
+                "Request protection is temporarily unavailable. Retry shortly.",
+                status_code=503,
+                error_code="RATE_LIMITER_UNAVAILABLE",
+            ) from exc
         if not allowed:
             raise RateLimitError(
                 "Too many requests. Please retry after the rate-limit window resets.",
@@ -354,12 +373,28 @@ class RoadsideAssistWSGIApp:
             status=status_code,
         )
 
-    def health(self, request: Request) -> Response:
-        response = self.health_ready(request)
-        payload = response.get_json(silent=True) or {}
-        payload["demo_reset_enabled"] = self.settings.allow_demo_reset
-        response.set_data(json.dumps(payload, ensure_ascii=False))
-        return response
+    def health(self, _request: Request) -> Response:
+        # Public liveness must not disclose infrastructure topology or dependency state.
+        return self._json_response({
+            "status": "alive",
+            "service": "acko-roadside-assist-neon",
+            "demo_reset_enabled": self.settings.allow_demo_reset,
+        })
+
+    def session_info(self, request: Request) -> Response:
+        principal = self._principal(request)
+        workspaces = {
+            "admin": ["customer", "dispatcher", "intelligence", "analytics"],
+            "dispatcher": ["dispatcher", "intelligence", "analytics"],
+            "customer": ["customer"],
+        }.get(principal.role, [])
+        return self._json_response({
+            "subject": principal.subject,
+            "role": principal.role,
+            "token_id": principal.token_id,
+            "workspaces": workspaces,
+            "demo_reset_enabled": self.settings.allow_demo_reset and principal.role == "admin",
+        })
 
     def ops_metrics(self, _request: Request) -> Response:
         with self.db.read_connection() as conn:
@@ -750,7 +785,8 @@ class RoadsideAssistWSGIApp:
         return self._json_response({"status": "reset_complete"})
 
     def dispatch_request(self, request: Request) -> Response:
-        trace_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+        supplied_trace_id = request.headers.get("X-Request-ID", "")
+        trace_id = supplied_trace_id if _SAFE_REQUEST_ID_RE.fullmatch(supplied_trace_id) else uuid.uuid4().hex
         start = time.perf_counter()
         adapter = self.url_map.bind_to_environ(request.environ)
         try:
@@ -794,8 +830,13 @@ class RoadsideAssistWSGIApp:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.headers["X-Permitted-Cross-Domain-Policies"] = "none"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; upgrade-insecure-requests"
+        if self.settings.enable_hsts:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         if response.status_code == 401:
             response.headers["WWW-Authenticate"] = 'Bearer realm="rsa-neon"'
         logger.info("%s %s -> %s (%.1fms) trace_id=%s", request.method, request.path, response.status_code, elapsed_ms, trace_id)

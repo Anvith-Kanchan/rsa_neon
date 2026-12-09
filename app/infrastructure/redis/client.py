@@ -97,6 +97,7 @@ class RedisRuntime:
         bucket: str,
         limit: int,
         window_seconds: int = 60,
+        fail_closed: bool = False,
     ) -> tuple[bool, int, int]:
         if limit <= 0:
             return True, 0, window_seconds
@@ -114,7 +115,9 @@ class RedisRuntime:
             remaining = max(0, limit - int(count))
             return int(count) <= limit, remaining, window_seconds
         except RedisError as exc:
-            logger.warning("Rate limiter degraded (Redis unavailable): %s", exc)
+            logger.warning("Rate limiter unavailable (Redis): %s", exc)
+            if fail_closed:
+                raise
             return True, limit, window_seconds
 
     def ensure_consumer_group(self, *, stream: str | None = None, group: str | None = None) -> None:
