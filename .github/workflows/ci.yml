@@ -160,6 +160,9 @@ jobs:
           grep -q 'rsa_migrator' deploy/postgres/01-create-runtime-roles.sh
           grep -q 'rsa_api_runtime' scripts/apply_runtime_db_grants.py
           grep -q 'rsa_worker_runtime' scripts/apply_runtime_db_grants.py
+          grep -q 'GRANT SELECT, UPDATE ON event_outbox TO rsa_worker_runtime' scripts/apply_runtime_db_grants.py
+          grep -q 'GRANT SELECT, INSERT, UPDATE, DELETE ON knowledge_chunks TO rsa_api_runtime' scripts/apply_runtime_db_grants.py
+          ! grep -q 'GRANT INSERT, UPDATE, DELETE ON assistance_requests TO rsa_worker_runtime' scripts/apply_runtime_db_grants.py
           ! grep -q 'GRANT ALL PRIVILEGES ON ALL TABLES' scripts/apply_runtime_db_grants.py
           grep -q 'python scripts/apply_runtime_db_grants.py' docker-compose.production.yml
 
