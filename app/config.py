@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 
 try:
@@ -112,6 +113,18 @@ class Settings:
         embedding_dimensions = int(os.getenv("EMBEDDING_DIMENSIONS", "384"))
         if embedding_dimensions != 384:
             raise ValueError("This Alembic schema is fixed at vector(384). Changing EMBEDDING_DIMENSIONS requires a dedicated schema migration and reindex.")
+        embedding_provider_name = (
+            embedding_provider_override or os.getenv("EMBEDDING_PROVIDER", "local")
+        ).strip().lower()
+        embedding_model_revision = os.getenv(
+            "EMBEDDING_MODEL_REVISION",
+            "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+        ).strip()
+        if embedding_provider_name == "local" and not re.fullmatch(r"[0-9a-f]{40}", embedding_model_revision):
+            raise ValueError(
+                "EMBEDDING_MODEL_REVISION must be an immutable 40-character Hugging Face commit SHA "
+                "when EMBEDDING_PROVIDER=local. A moving branch such as 'main' is not allowed."
+            )
 
         return cls(
             host=os.getenv("APP_HOST", "0.0.0.0"),
@@ -132,7 +145,7 @@ class Settings:
             outbox_max_backoff_seconds=int(os.getenv("OUTBOX_MAX_BACKOFF_SECONDS", "60")),
             worker_max_retries=int(os.getenv("WORKER_MAX_RETRIES", "5")),
             worker_autoclaim_idle_ms=int(os.getenv("WORKER_AUTOCLAIM_IDLE_MS", "30000")),
-            embedding_provider=(embedding_provider_override or os.getenv("EMBEDDING_PROVIDER", "local")).strip().lower(),
+            embedding_provider=embedding_provider_name,
             embedding_model=os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"),
             embedding_dimensions=int(os.getenv("EMBEDDING_DIMENSIONS", "384")),
             embedding_api_key=os.getenv("EMBEDDING_API_KEY", ""),
@@ -146,6 +159,6 @@ class Settings:
             allow_demo_reset=allow_reset,
             auth_enabled=auth_enabled,
             api_tokens=tuple(api_tokens),
-            embedding_model_revision=os.getenv("EMBEDDING_MODEL_REVISION", "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"),
+            embedding_model_revision=embedding_model_revision,
             log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
         )

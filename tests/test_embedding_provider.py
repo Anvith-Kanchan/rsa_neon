@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import os
 import unittest
+from unittest.mock import patch
 
+from app.config import Settings
 from app.infrastructure.embeddings.provider import (
     DeterministicHashEmbeddingProvider,
     LocalSentenceTransformerProvider,
@@ -9,6 +12,15 @@ from app.infrastructure.embeddings.provider import (
 
 
 class TestEmbeddingProviderIsolation(unittest.TestCase):
+
+    def test_local_provider_requires_an_immutable_huggingface_revision(self) -> None:
+        with patch.dict(os.environ, {"EMBEDDING_MODEL_REVISION": "main"}, clear=False):
+            with self.assertRaisesRegex(ValueError, "immutable 40-character Hugging Face commit SHA"):
+                Settings.from_env(
+                    database_url_override="postgresql+psycopg://user:pass@localhost/db",
+                    embedding_provider_override="local",
+                )
+
     def test_hash_provider_is_explicit_and_dimensioned(self) -> None:
         provider = DeterministicHashEmbeddingProvider(dimensions=384)
         vectors = provider.embed_texts(["dead battery in an underground car park"])

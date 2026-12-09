@@ -193,6 +193,20 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         self.assertEqual(rejected.status_code, 422)
         accepted = self._create_sample(idem_key="reusable-after-rejection")
         self.assertEqual(accepted.status_code, 201)
+        equivalent = self.client.post(
+            "/api/v1/requests",
+            headers={"Idempotency-Key": "reusable-after-rejection"},
+            json={
+                "policy_id": " rsa-101 ",
+                "vehicle_registration": "ka 01 mj 4821",
+                "contact_name": "Aarav Sharma",
+                "contact_phone": "+91-9876543210",
+                "issue_type": "battery",
+                "pincode": "560102",
+                "location_note": "HSR basement dead battery",
+            },
+        )
+        self.assertEqual(equivalent.status_code, 200)
         replay = self._create_sample(idem_key="reusable-after-rejection")
         self.assertEqual(replay.status_code, 200)
 
@@ -255,36 +269,56 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         self.assertEqual(len({request_id for _, request_id in results}), 1)
 
     def test_capacity_two_and_same_request_double_assignment_races(self) -> None:
+        from threading import Barrier
+
         requests = [
             self._create_sample(pincode="560034", issue_type="Battery", idem_key=f"p2-cap-{i}").get_json()["request"]
-            for i in range(3)
+            for i in range(10)
         ]
-        statuses = [
-            self.client.post(
+        barrier = Barrier(10)
+
+        def assign_p2(item: dict) -> int:
+            client = self._client_for_role("admin")
+            barrier.wait()
+            return client.post(
                 f"/api/v1/requests/{item['request_id']}/assign",
                 json={"partner_id": "P-02"},
             ).status_code
-            for item in requests
-        ]
-        self.assertEqual(statuses.count(200), 2)
-        self.assertEqual(statuses.count(409), 1)
 
-        req = self._create_sample().get_json()["request"]
-        from threading import Barrier
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            statuses = list(pool.map(assign_p2, requests))
+        self.assertEqual(statuses.count(200), 2)
+        self.assertEqual(statuses.count(409), 8)
+        partner_p2 = {
+            item["partner_id"]: item
+            for item in self.client.get("/api/v1/partners").get_json()["partners"]
+        }["P-02"]
+        self.assertEqual(partner_p2["active_assignments"], 2)
+        self.assertEqual(partner_p2["available_capacity"], 0)
+
+        req = self._create_sample(issue_type="Towing", pincode="560102").get_json()["request"]
         barrier = Barrier(2)
 
-        def assign_same_request() -> int:
+        def assign_same_request(partner_id: str) -> int:
             client = self._client_for_role("admin")
             barrier.wait()
             return client.post(
                 f"/api/v1/requests/{req['request_id']}/assign",
-                json={"partner_id": "P-01"},
+                json={"partner_id": partner_id},
             ).status_code
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            double_assign = list(pool.map(lambda _: assign_same_request(), range(2)))
+            double_assign = list(pool.map(assign_same_request, ["P-01", "P-03"]))
         self.assertEqual(double_assign.count(200), 1)
         self.assertEqual(double_assign.count(409), 1)
+        partner_rows = {
+            item["partner_id"]: item
+            for item in self.client.get("/api/v1/partners").get_json()["partners"]
+        }
+        self.assertEqual(
+            partner_rows["P-01"]["active_assignments"] + partner_rows["P-03"]["active_assignments"],
+            1,
+        )
 
     def test_concurrent_assign_and_cancel_keeps_capacity_consistent(self) -> None:
         from threading import Barrier
@@ -373,6 +407,162 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         reset_response = denied_admin.post("/api/v1/admin/reset", json={})
         self.assertEqual(reset_response.status_code, 403)
 
+
+
+    def test_original_health_seed_and_policy_response_contract(self) -> None:
+        health = self.client.get("/api/v1/health")
+        self.assertEqual(health.status_code, 200)
+        self.assertEqual(health.get_json()["status"], "ok")
+
+        policies = {
+            item["policy_id"]: item
+            for item in self.client.get("/api/v1/policies").get_json()["policies"]
+        }
+        self.assertEqual(set(policies), {"RSA-101", "BASIC-202", "EXPIRED-303"})
+        self.assertTrue(policies["RSA-101"]["eligible_for_rsa"])
+        self.assertFalse(policies["BASIC-202"]["eligible_for_rsa"])
+        self.assertFalse(policies["EXPIRED-303"]["eligible_for_rsa"])
+
+        partners = {
+            item["partner_id"]: item
+            for item in self.client.get("/api/v1/partners").get_json()["partners"]
+        }
+        self.assertEqual(set(partners), {"P-01", "P-02", "P-03"})
+        self.assertEqual(partners["P-01"]["capacity"], 1)
+        self.assertEqual(partners["P-02"]["capacity"], 2)
+        self.assertEqual(partners["P-03"]["capacity"], 1)
+
+        created = self._create_sample()
+        self.assertEqual(created.status_code, 201)
+        self.assertTrue(created.get_json()["accepted"])
+        self.assertEqual(created.get_json()["request"]["status"], "OPEN")
+        self.assertEqual(self._create_sample(policy_id="BASIC-202").get_json()["error"]["code"], "POLICY_NO_RSA_COVERAGE")
+        self.assertEqual(self._create_sample(policy_id="EXPIRED-303").get_json()["error"]["code"], "POLICY_INACTIVE")
+        self.assertEqual(self._create_sample(policy_id="UNKNOWN-999").get_json()["error"]["code"], "POLICY_NOT_FOUND")
+        self.assertEqual(len(self.client.get("/api/v1/requests").get_json()["requests"]), 1)
+
+    def test_original_full_lifecycle_audit_history_and_capacity_release(self) -> None:
+        first = self._create_sample(issue_type="Battery", pincode="560102").get_json()["request"]
+        second = self._create_sample(issue_type="Tyre", pincode="560103").get_json()["request"]
+
+        assigned = self.client.post(
+            f"/api/v1/requests/{first['request_id']}/assign",
+            json={"partner_id": "P-01", "actor": "dispatcher:forged"},
+        )
+        self.assertEqual(assigned.status_code, 200)
+        full = self.client.post(
+            f"/api/v1/requests/{second['request_id']}/assign",
+            json={"partner_id": "P-01"},
+        )
+        self.assertEqual(full.status_code, 409)
+        self.assertEqual(full.get_json()["error"]["code"], "PARTNER_CAPACITY_EXCEEDED")
+
+        skip = self.client.patch(
+            f"/api/v1/requests/{first['request_id']}/status",
+            json={"status": "ARRIVED"},
+        )
+        self.assertEqual(skip.status_code, 409)
+
+        for status in ("EN_ROUTE", "ARRIVED", "COMPLETED"):
+            changed = self.client.patch(
+                f"/api/v1/requests/{first['request_id']}/status",
+                json={"status": status, "actor": "dispatcher:forged", "note": f"Moved to {status}"},
+            )
+            self.assertEqual(changed.status_code, 200)
+            self.assertEqual(changed.get_json()["request"]["status"], status)
+            self.assertEqual(
+                self.client.post(f"/api/v1/requests/{first['request_id']}/cancel", json={}).status_code,
+                409,
+            )
+
+        reopen = self.client.patch(
+            f"/api/v1/requests/{first['request_id']}/status",
+            json={"status": "OPEN"},
+        )
+        self.assertEqual(reopen.status_code, 409)
+        self.assertEqual(reopen.get_json()["error"]["code"], "TERMINAL_STATE_IMMUTABLE")
+
+        history = self.client.get(f"/api/v1/requests/{first['request_id']}/history").get_json()["history"]
+        self.assertEqual(
+            [(item["previous_status"], item["new_status"]) for item in history],
+            [
+                (None, "OPEN"),
+                ("OPEN", "ASSIGNED"),
+                ("ASSIGNED", "EN_ROUTE"),
+                ("EN_ROUTE", "ARRIVED"),
+                ("ARRIVED", "COMPLETED"),
+            ],
+        )
+        admin_subject = next(item["subject"] for item in self.settings.api_tokens if item["role"] == "admin")
+        self.assertTrue(all(item["changed_at"].endswith("Z") for item in history))
+        self.assertTrue(all(item["changed_by"] == f"admin:{admin_subject}" for item in history))
+
+        self.assertEqual(
+            self.client.post(f"/api/v1/requests/{second['request_id']}/assign", json={"partner_id": "P-01"}).status_code,
+            200,
+        )
+        cancelled = self.client.post(
+            f"/api/v1/requests/{second['request_id']}/cancel",
+            json={"actor": "dispatcher:spoof", "reason": "No longer needed"},
+        )
+        self.assertEqual(cancelled.status_code, 200)
+        self.assertEqual(cancelled.get_json()["request"]["status"], "CANCELLED")
+        reopened = self.client.patch(
+            f"/api/v1/requests/{second['request_id']}/status",
+            json={"status": "OPEN"},
+        )
+        self.assertEqual(reopened.status_code, 409)
+        self.assertEqual(reopened.get_json()["error"]["code"], "TERMINAL_STATE_IMMUTABLE")
+
+        partner = {
+            item["partner_id"]: item
+            for item in self.client.get("/api/v1/partners").get_json()["partners"]
+        }["P-01"]
+        self.assertEqual(partner["available_capacity"], 1)
+        self.assertEqual(partner["active_assignments"], 0)
+
+    def test_original_http_errors_static_assets_and_reset_guard(self) -> None:
+        bad_json = self.client.post(
+            "/api/v1/requests",
+            data="{not-json",
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(bad_json.status_code, 400)
+        oversized = self.client.post(
+            "/api/v1/requests",
+            data="x" * (65 * 1024),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(oversized.status_code, 413)
+        self.assertEqual(self.client.delete("/api/v1/requests").status_code, 405)
+
+        index = self.client.get("/")
+        self.assertEqual(index.status_code, 200)
+        self.assertIn(b"ACKO Roadside Assistance", index.data)
+        self.assertEqual(self.client.get("/static/styles.css").status_code, 200)
+        self.assertEqual(self.client.get("/static/app.js").status_code, 200)
+        self.assertEqual(self.client.get("/static/..%2Fconfig.py").status_code, 404)
+
+        denied_settings = Settings.from_env(
+            database_url_override=self.db_url,
+            redis_url_override=self.redis_url,
+            allow_demo_reset_override=False,
+            embedding_provider_override="hash",
+            llm_provider_override="none",
+        )
+        denied_app = create_app(
+            settings=denied_settings,
+            db=self.db,
+            redis_runtime=self.redis,
+            embedding_provider=self.embedder,
+            llm_provider=self.llm,
+        )
+        admin_entry = next(item for item in self.settings.api_tokens if item["role"] == "admin")
+        denied_client = Client(denied_app)
+        denied_client.environ_base["HTTP_AUTHORIZATION"] = f"Bearer {admin_entry['token']}"
+        response = denied_client.post("/api/v1/admin/reset", json={})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.get_json()["error"]["code"], "DEMO_RESET_DISABLED")
 
     def test_original_partner_errors_filters_and_state_machine_api_contract(self) -> None:
         tow = self._create_sample(issue_type="Towing", pincode="560102").get_json()["request"]
@@ -608,21 +798,25 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
     def test_concurrent_partner_capacity_race_prevented(self) -> None:
         # P-01 has capacity=1 in pincode 560102
         req_ids = []
-        for idx in range(5):
+        for idx in range(10):
             r = self._create_sample(idem_key=f"race-create-{idx}")
             self.assertEqual(r.status_code, 201)
             req_ids.append(r.get_json()["request"]["request_id"])
 
+        from threading import Barrier
+        barrier = Barrier(10)
+
         def try_assign(rid: str) -> int:
             local_client = self._client_for_role("admin")
+            barrier.wait()
             resp = local_client.post(f"/api/v1/requests/{rid}/assign", json={"partner_id": "P-01"})
             return resp.status_code
 
-        with ThreadPoolExecutor(max_workers=5) as pool:
+        with ThreadPoolExecutor(max_workers=10) as pool:
             statuses = list(pool.map(try_assign, req_ids))
 
         self.assertEqual(statuses.count(200), 1)
-        self.assertEqual(statuses.count(409), 4)
+        self.assertEqual(statuses.count(409), 9)
 
     def test_redis_down_graceful_degradation_and_outbox_buffering(self) -> None:
         bad_redis = RedisRuntime("redis://127.0.0.1:6399/0")

@@ -363,7 +363,7 @@ class RoadsideAssistWSGIApp:
         )
         headers = {"X-Idempotent-Replay": "true" if replayed else "false"}
         return self._json_response(
-            {"request": created, "idempotent_replay": replayed},
+            {"request": created, "idempotent_replay": replayed, "accepted": True},
             status=200 if replayed else 201,
             headers=headers,
         )
@@ -518,7 +518,10 @@ class RoadsideAssistWSGIApp:
 
     def admin_reset(self, _request: Request) -> Response:
         if not self.settings.allow_demo_reset:
-            raise ForbiddenError("Demo reset endpoint is disabled in this environment.")
+            raise ForbiddenError(
+                "Demo reset endpoint is disabled in this environment.",
+                error_code="DEMO_RESET_DISABLED",
+            )
         reset_to_seed_data(self.db, clear_knowledge_incidents=True)
         self.redis.invalidate_partner_cache()
         return self._json_response({"status": "reset_complete"})
