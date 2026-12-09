@@ -161,6 +161,32 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         self.assertTrue(self.app._sse_slots.acquire(blocking=False))
         self.app._sse_slots.release()
 
+    def test_knowledge_source_detail_returns_exact_indexed_chunks(self) -> None:
+        text_value = "Approved lockout SOP: verify customer identity before dispatch."
+        vector = self.embedder.embed_texts([f"Lockout procedure\\n{text_value}"])[0]
+        with self.db.write_transaction() as conn:
+            self.app.intelligence.knowledge_repo.upsert_source_chunks(
+                conn,
+                source_type="SOP",
+                source_id="TEST-LOCKOUT-SOP",
+                embedding_model=self.embedder.model_name,
+                chunks=[{
+                    "title": "Lockout procedure",
+                    "content": text_value,
+                    "content_hash": "test-lockout-content-hash",
+                    "metadata": {"issue_type": "Lockout", "source_id": "TEST-LOCKOUT-SOP"},
+                    "embedding": vector,
+                }],
+            )
+        response = self.client.get(
+            "/api/v1/intelligence/sources/TEST-LOCKOUT-SOP?source_type=SOP"
+        )
+        self.assertEqual(response.status_code, 200)
+        source = response.get_json()["source"]
+        self.assertEqual(source["source_type"], "SOP")
+        self.assertEqual(source["chunks"][0]["content"], text_value)
+        self.assertEqual(source["source_version"], 1)
+
     def test_incident_detail_and_comparison_are_redacted_and_deterministic(self) -> None:
         first = self._create_sample(issue_type="Battery", pincode="560102", note="dead battery clicking relay")
         second = self._create_sample(issue_type="Battery", pincode="560103", note="dead battery clicking relay")
