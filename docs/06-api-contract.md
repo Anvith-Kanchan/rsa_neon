@@ -48,3 +48,18 @@ Legacy API responses retain the top-level `request_id` trace identifier, matchin
 The eligible-partner response retains the legacy `request_id` trace identifier and exposes the actual roadside-assistance resource identifier as `assistance_request_id`.
 
 Malformed JSON retains the original `VALIDATION_ERROR` identifier. Unhandled application exceptions retain `INTERNAL_SERVER_ERROR`; payload-size failures use `PAYLOAD_TOO_LARGE`.
+
+
+## Operational analytics
+
+The following read-only analytics routes are restricted to the `admin` and `dispatcher` roles:
+
+- `GET /api/v1/analytics/overview`
+- `GET /api/v1/analytics/demand/trends` (`granularity=daily|weekly`)
+- `GET /api/v1/analytics/demand/pincodes`
+- `GET /api/v1/analytics/demand/issues`
+- `GET /api/v1/analytics/partners/workload`
+- `GET /api/v1/analytics/coverage`
+- `GET /api/v1/analytics/forecast`
+
+Date filters use `YYYY-MM-DD`; `date_from` and `date_to` are inclusive calendar dates and are limited to 367 days. Analytics are derived from PostgreSQL. Forecasts are labelled baselines and return insufficient-data status when a series does not meet the documented history threshold. Partner workload distinguishes current occupancy from historical utilisation.
