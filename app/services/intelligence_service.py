@@ -176,6 +176,86 @@ class IntelligenceService:
             "results": matches,
         }
 
+    def get_incident_detail(self, request_id: str) -> dict[str, Any]:
+        normalized = request_id.strip().upper()
+        with self.db.read_connection() as conn:
+            req = self.assist_repo.get_request(conn, normalized, include_history=True)
+        if not req:
+            raise NotFoundError(
+                f"Incident '{normalized}' was not found.",
+                error_code="INCIDENT_NOT_FOUND",
+            )
+        title, document_text, metadata = build_redacted_incident_document(
+            req, req.get("status_history") or []
+        )
+        history = [
+            {
+                "changed_at": item.get("changed_at"),
+                "previous_status": item.get("previous_status"),
+                "new_status": item.get("new_status"),
+            }
+            for item in (req.get("status_history") or [])
+        ]
+        resolution = next(
+            (line.split(":", 1)[1].strip() for line in document_text.splitlines()
+             if line.startswith("Resolution Summary:")),
+            None,
+        )
+        if resolution == "Standard roadside service completed.":
+            resolution = None
+        symptoms = next(
+            (line.split(":", 1)[1].strip() for line in document_text.splitlines()
+             if line.startswith("Area & Symptom Context:")),
+            None,
+        )
+        return {
+            "incident": {
+                "incident_id": normalized,
+                "title": title,
+                "issue_type": metadata["issue_type"],
+                "pincode": metadata["pincode"],
+                "status": metadata["status"],
+                "created_at": metadata["created_at"],
+                "updated_at": metadata["updated_at"],
+                "redacted_summary": document_text,
+                "symptom_context": symptoms,
+                "resolution_summary": resolution,
+                "history": history,
+                "redacted": True,
+            }
+        }
+
+    def compare_incidents(self, request_ids: list[str]) -> dict[str, Any]:
+        normalized_ids = list(dict.fromkeys(item.strip().upper() for item in request_ids))
+        if not 2 <= len(normalized_ids) <= 4:
+            raise ValueError("Select between two and four distinct incident IDs.")
+        incidents = [self.get_incident_detail(item)["incident"] for item in normalized_ids]
+        fields = ("issue_type", "pincode", "status")
+        common = {
+            field: incidents[0][field]
+            for field in fields
+            if all(item[field] == incidents[0][field] for item in incidents)
+        }
+        differences = {
+            field: {item["incident_id"]: item[field] for item in incidents}
+            for field in fields
+            if len({item[field] for item in incidents}) > 1
+        }
+        token_sets = [
+            set(re.findall(r"[a-z0-9]{4,}", (item.get("symptom_context") or "").lower()))
+            - {"with", "from", "that", "this", "near", "vehicle", "customer", "issue"}
+            for item in incidents
+        ]
+        shared_terms = sorted(set.intersection(*token_sets)) if token_sets else []
+        return {
+            "count": len(incidents),
+            "common_attributes": common,
+            "differences": differences,
+            "shared_symptom_terms": shared_terms,
+            "comparison_basis": "Exact structured-field equality and shared redacted symptom terms; no LLM interpretation or inferred mechanical cause.",
+            "incidents": incidents,
+        }
+
     def ask_assistant(self, payload: AssistantAskInput) -> dict[str, Any]:
         t0 = time.perf_counter()
         augmented_query = payload.question
