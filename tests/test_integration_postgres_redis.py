@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from sqlalchemy import text
+from werkzeug.datastructures import Headers
 from werkzeug.test import Client
 
 from app.api.http_app import create_app
@@ -23,6 +24,20 @@ from app.workers.outbox_publisher import OutboxPublisherWorker
 from scripts.migrate_sqlite_to_postgres import migrate_sqlite_to_postgres
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class AuthenticatedClient(Client):
+    """Werkzeug test client that attaches a Bearer token to every request."""
+
+    def __init__(self, application, token: str) -> None:
+        super().__init__(application)
+        self._bearer_token = token
+
+    def open(self, *args, **kwargs):
+        headers = Headers(kwargs.get("headers"))
+        headers.setdefault("Authorization", f"Bearer {self._bearer_token}")
+        kwargs["headers"] = headers
+        return super().open(*args, **kwargs)
 
 
 def _test_env_ready() -> tuple[bool, str]:
@@ -86,8 +101,7 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         entry = next((item for item in cls.settings.api_tokens if item["role"] == role), None)
         if entry is None:
             raise RuntimeError(f"CI/local API_TOKENS_JSON must configure a {role} token.")
-        client = Client(cls.app)
-        client.environ_base["HTTP_AUTHORIZATION"] = f"Bearer {entry['token']}"
+        client = AuthenticatedClient(cls.app, entry["token"])
         return client
 
     @classmethod
@@ -402,8 +416,7 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
             llm_provider=self.llm,
         )
         admin_entry = next(item for item in self.settings.api_tokens if item["role"] == "admin")
-        denied_admin = Client(app_with_reset_disabled)
-        denied_admin.environ_base["HTTP_AUTHORIZATION"] = f"Bearer {admin_entry['token']}"
+        denied_admin = AuthenticatedClient(app_with_reset_disabled, admin_entry["token"])
         reset_response = denied_admin.post("/api/v1/admin/reset", json={})
         self.assertEqual(reset_response.status_code, 403)
 
@@ -558,8 +571,7 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
             llm_provider=self.llm,
         )
         admin_entry = next(item for item in self.settings.api_tokens if item["role"] == "admin")
-        denied_client = Client(denied_app)
-        denied_client.environ_base["HTTP_AUTHORIZATION"] = f"Bearer {admin_entry['token']}"
+        denied_client = AuthenticatedClient(denied_app, admin_entry["token"])
         response = denied_client.post("/api/v1/admin/reset", json={})
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.get_json()["error"]["code"], "DEMO_RESET_DISABLED")
@@ -631,9 +643,8 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
                 embedding_provider=self.embedder,
                 llm_provider=self.llm,
             )
-            restarted_client = Client(restarted_app)
             admin_entry = next(item for item in self.settings.api_tokens if item["role"] == "admin")
-            restarted_client.environ_base["HTTP_AUTHORIZATION"] = f"Bearer {admin_entry['token']}"
+            restarted_client = AuthenticatedClient(restarted_app, admin_entry["token"])
             persisted = restarted_client.get(f"/api/v1/requests/{second['request_id']}")
             self.assertEqual(persisted.status_code, 200)
             self.assertEqual(persisted.get_json()["request"]["request_id"], second["request_id"])
@@ -827,9 +838,8 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
             embedding_provider=self.embedder,
             llm_provider=self.llm,
         )
-        degraded_client = Client(degraded_app)
         admin_entry = next(item for item in self.settings.api_tokens if item["role"] == "admin")
-        degraded_client.environ_base["HTTP_AUTHORIZATION"] = f"Bearer {admin_entry['token']}"
+        degraded_client = AuthenticatedClient(degraded_app, admin_entry["token"])
 
         health = degraded_client.get("/api/v1/health/ready")
         self.assertEqual(health.status_code, 200)

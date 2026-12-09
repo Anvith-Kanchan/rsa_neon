@@ -132,11 +132,7 @@ class OpenAICompatibleEmbeddingProvider(EmbeddingProvider):
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json",
             },
-            json={
-                "model": self.model_name,
-                "input": list(texts),
-                "dimensions": self.dimensions,
-            },
+            json={"model": self.model_name, "input": list(texts)},
             timeout=self.timeout_seconds,
         )
         resp.raise_for_status()
