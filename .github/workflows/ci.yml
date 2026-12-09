@@ -168,8 +168,10 @@ jobs:
           grep -q 'REVOKE CONNECT, TEMP ON DATABASE rsa_neon FROM PUBLIC' deploy/postgres/01-create-runtime-roles.sh
           grep -q 'REVOKE ALL ON SCHEMA public FROM PUBLIC' deploy/postgres/01-create-runtime-roles.sh
           grep -q 'user default off' docs/PRODUCTION_DEPLOYMENT.md
-          grep -q 'user rsa_app on .*~rsa:\\*' docs/PRODUCTION_DEPLOYMENT.md
-          ! grep -q 'user rsa_app on .*~\\*' docs/PRODUCTION_DEPLOYMENT.md
+          grep -Fq 'user rsa_app on >REPLACE_WITH_RANDOM_REDIS_PASSWORD ~rsa:* &rsa:*' docs/PRODUCTION_DEPLOYMENT.md
+          ! grep -Fq 'user rsa_app on >REPLACE_WITH_RANDOM_REDIS_PASSWORD ~*' docs/PRODUCTION_DEPLOYMENT.md
+          grep -Fq '+xgroup|create' docs/PRODUCTION_DEPLOYMENT.md
+          grep -Fq '+client|setinfo' docs/PRODUCTION_DEPLOYMENT.md
 
   security-static-analysis:
     name: Dependency and Python security audit
