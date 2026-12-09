@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import mimetypes
@@ -33,6 +34,7 @@ from app.repositories.outbox_repository import OutboxRepository
 from app.seed import ensure_seed_data, reset_to_seed_data
 from app.services.assist_service import AssistService
 from app.services.analytics_service import AnalyticsService
+from app.services.demo_analytics import DemoAnalyticsService
 from app.services.intelligence_service import IntelligenceService
 from app.security.auth import Principal, authenticate_request, require_roles
 
@@ -104,6 +106,7 @@ class RoadsideAssistWSGIApp:
             cache_ttl_seconds=self.settings.redis_cache_ttl_seconds,
         )
         self.analytics = AnalyticsService(self.db)
+        self.demo_analytics = DemoAnalyticsService(self.db)
         self.intelligence = IntelligenceService(
             self.db,
             embedding_provider=self.embedding_provider,
@@ -147,6 +150,7 @@ class RoadsideAssistWSGIApp:
                 Rule("/api/v1/intelligence/ask", endpoint="intelligence_ask", methods=["POST"]),
                 Rule("/api/v1/intelligence/ingest", endpoint="intelligence_ingest", methods=["POST"]),
                 Rule("/api/v1/analytics/overview", endpoint="analytics_overview", methods=["GET"]),
+                Rule("/api/v1/analytics/demo", endpoint="analytics_demo", methods=["GET"]),
                 Rule("/api/v1/analytics/demand/trends", endpoint="analytics_trends", methods=["GET"]),
                 Rule("/api/v1/analytics/demand/pincodes", endpoint="analytics_pincodes", methods=["GET"]),
                 Rule("/api/v1/analytics/demand/issues", endpoint="analytics_issues", methods=["GET"]),
@@ -237,6 +241,7 @@ class RoadsideAssistWSGIApp:
             "intelligence_ask": {"admin", "dispatcher"},
             "intelligence_ingest": {"admin"},
             "analytics_overview": {"admin", "dispatcher"},
+            "analytics_demo": {"admin", "dispatcher"},
             "analytics_trends": {"admin", "dispatcher"},
             "analytics_pincodes": {"admin", "dispatcher"},
             "analytics_issues": {"admin", "dispatcher"},
@@ -637,8 +642,24 @@ class RoadsideAssistWSGIApp:
             "status": status,
         }
 
-    def analytics_overview(self, _request: Request) -> Response:
-        return self._json_response(self.analytics.overview())
+    def analytics_overview(self, request: Request) -> Response:
+        return self._cached_analytics_response(request, self.analytics.overview)
+
+    def _cached_analytics_response(self, request: Request, producer: Callable[[], dict[str, Any]], *, ttl_seconds: int = 5) -> Response:
+        """Short-lived cache-aside for aggregates; PostgreSQL remains authoritative."""
+        version = self.redis.analytics_cache_version()
+        fingerprint = hashlib.sha256(request.full_path.encode("utf-8")).hexdigest()
+        key = f"rsa:cache:analytics:v{version}:{fingerprint}"
+        cached = self.redis.get_json(key)
+        if isinstance(cached, dict):
+            return self._json_response(cached, headers={"X-Analytics-Cache": "HIT"})
+        payload = producer()
+        self.redis.set_json(key, payload, ttl_seconds=ttl_seconds)
+        return self._json_response(payload, headers={"X-Analytics-Cache": "MISS"})
+
+    def analytics_demo(self, request: Request) -> Response:
+        return self._cached_analytics_response(request, self.demo_analytics.dashboard, ttl_seconds=60)
+
 
     def analytics_trends(self, request: Request) -> Response:
         filters = self._analytics_filters(request)
@@ -647,26 +668,24 @@ class RoadsideAssistWSGIApp:
             result = self.analytics.demand_trends(granularity=granularity, **filters)
         except ValueError as exc:
             raise ValidationAppError(str(exc)) from exc
-        return self._json_response(result)
+        return self._cached_analytics_response(request, lambda: self.analytics.demand_trends(granularity=granularity, **filters))
 
     def analytics_pincodes(self, request: Request) -> Response:
         filters = self._analytics_filters(request)
         raw_limit = request.args.get("limit", "20")
         if not raw_limit.isdigit():
             raise ValidationAppError("limit must be a positive integer.")
-        return self._json_response(
-            self.analytics.demand_pincodes(limit=int(raw_limit), **filters)
-        )
+        return self._cached_analytics_response(request, lambda: self.analytics.demand_pincodes(limit=int(raw_limit), **filters))
 
     def analytics_issues(self, request: Request) -> Response:
         filters = self._analytics_filters(request)
-        return self._json_response(self.analytics.demand_issues(**filters))
+        return self._cached_analytics_response(request, lambda: self.analytics.demand_issues(**filters))
 
-    def analytics_partner_workload(self, _request: Request) -> Response:
-        return self._json_response(self.analytics.partner_workload())
+    def analytics_partner_workload(self, request: Request) -> Response:
+        return self._cached_analytics_response(request, self.analytics.partner_workload)
 
-    def analytics_coverage(self, _request: Request) -> Response:
-        return self._json_response(self.analytics.coverage_mismatch())
+    def analytics_coverage(self, request: Request) -> Response:
+        return self._cached_analytics_response(request, self.analytics.coverage_mismatch)
 
     def analytics_forecast(self, request: Request) -> Response:
         raw_horizon = request.args.get("horizon_days", "7")
@@ -686,7 +705,7 @@ class RoadsideAssistWSGIApp:
             )
         except ValueError as exc:
             raise ValidationAppError(str(exc)) from exc
-        return self._json_response(result)
+        return self._cached_analytics_response(request, lambda: self.analytics.forecast(date_to=date_to, horizon_days=int(raw_horizon)))
 
     def admin_reset(self, _request: Request) -> Response:
         if not self.settings.allow_demo_reset:
@@ -696,6 +715,7 @@ class RoadsideAssistWSGIApp:
             )
         reset_to_seed_data(self.db, clear_knowledge_incidents=True)
         self.redis.invalidate_partner_cache()
+        self.redis.invalidate_analytics_cache()
         return self._json_response({"status": "reset_complete"})
 
     def dispatch_request(self, request: Request) -> Response:

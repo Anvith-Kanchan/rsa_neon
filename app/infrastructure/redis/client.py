@@ -75,6 +75,19 @@ class RedisRuntime:
     def invalidate_partner_cache(self) -> None:
         self.delete_keys("rsa:cache:partners:list")
 
+    def analytics_cache_version(self) -> int:
+        try:
+            return int(self._client.get("rsa:cache:analytics:version") or 0)
+        except (RedisError, TypeError, ValueError) as exc:
+            logger.debug("Analytics cache version unavailable; bypassing cache: %s", exc)
+            return 0
+
+    def invalidate_analytics_cache(self) -> None:
+        try:
+            self._client.incr("rsa:cache:analytics:version")
+        except RedisError as exc:
+            logger.debug("Analytics cache invalidation degraded: %s", exc)
+
     def invalidate_request_cache(self, request_id: str) -> None:
         self.delete_keys(f"rsa:cache:request:{request_id}")
 

@@ -263,6 +263,34 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         self.assertEqual(valid_pincode.status_code, 200)
         self.assertEqual(invalid.get_json()["error"]["code"], "VALIDATION_ERROR")
 
+    def test_synthetic_analytics_dataset_is_large_isolated_and_forecastable(self) -> None:
+        response = self.client.get("/api/v1/analytics/demo")
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual(payload["source"], "synthetic_demo")
+        self.assertIn("not live customer", payload["data_label"])
+        self.assertEqual(payload["window_days"], 180)
+        self.assertGreater(len(payload["trends"]["items"]), 90)
+        self.assertGreater(payload["forecast"]["reliable_series"], 0)
+        self.assertTrue(all(x["historical_utilisation_percent"] is not None for x in payload["partners"]["items"]))
+        with self.db.read_connection() as conn:
+            demo_count = conn.execute(text("SELECT COUNT(*) FROM analytics_demo_daily")).scalar_one()
+            live_count = conn.execute(text("SELECT COUNT(*) FROM assistance_requests")).scalar_one()
+        self.assertGreater(demo_count, 2000)
+        self.assertEqual(live_count, 0, "Synthetic rows must never enter the live dispatch queue.")
+        customer = self._client_for_role("customer")
+        self.assertEqual(customer.get("/api/v1/analytics/demo").status_code, 403)
+
+    def test_analytics_cache_hits_and_invalidates_after_request_creation(self) -> None:
+        first = self.client.get("/api/v1/analytics/overview")
+        second = self.client.get("/api/v1/analytics/overview")
+        self.assertEqual(first.headers["X-Analytics-Cache"], "MISS")
+        self.assertEqual(second.headers["X-Analytics-Cache"], "HIT")
+        self.assertEqual(self._create_sample().status_code, 201)
+        refreshed = self.client.get("/api/v1/analytics/overview")
+        self.assertEqual(refreshed.headers["X-Analytics-Cache"], "MISS")
+        self.assertEqual(refreshed.get_json()["open_requests"], 1)
+
     def test_authentication_policy_scope_security_headers_and_legacy_history(self) -> None:
         anonymous = Client(self.app)
         public_health = anonymous.get("/api/v1/health")

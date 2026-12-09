@@ -342,6 +342,7 @@ class AssistService:
 
         if self.redis:
             self.redis.invalidate_request_cache(request_id)
+            self.redis.invalidate_analytics_cache()
 
         logger.info("request_created request_id=%s policy_id=%s", request_id, payload.policy_id)
         return created, False
@@ -449,6 +450,7 @@ class AssistService:
         if self.redis:
             self.redis.invalidate_request_cache(normalized_req_id)
             self.redis.invalidate_partner_cache()
+            self.redis.invalidate_analytics_cache()
 
         logger.info("partner_assigned request_id=%s partner_id=%s", normalized_req_id, payload.partner_id)
         return updated
@@ -518,6 +520,7 @@ class AssistService:
             self.redis.invalidate_request_cache(normalized_req_id)
             if payload.status in {RequestStatus.COMPLETED, RequestStatus.CANCELLED}:
                 self.redis.invalidate_partner_cache()
+            self.redis.invalidate_analytics_cache()
 
         logger.info("status_updated request_id=%s %s->%s", normalized_req_id, current_status, payload.status.value)
         return updated
@@ -584,6 +587,7 @@ class AssistService:
         if self.redis:
             self.redis.invalidate_request_cache(normalized_req_id)
             self.redis.invalidate_partner_cache()
+            self.redis.invalidate_analytics_cache()
 
         logger.info("request_cancelled request_id=%s from=%s", normalized_req_id, current_status.value)
         return updated
