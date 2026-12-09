@@ -79,6 +79,12 @@ jobs:
             -e DATABASE_URL="${TEST_DATABASE_URL}" \
             api alembic upgrade head
 
+      - name: Verify Alembic metadata matches the migrated database
+        run: |
+          docker compose exec -T \
+            -e DATABASE_URL="${TEST_DATABASE_URL}" \
+            api alembic check
+
       - name: Compile Python modules
         run: docker compose exec -T api python -m compileall -q app scripts tests
 

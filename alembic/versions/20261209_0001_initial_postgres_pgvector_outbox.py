@@ -177,11 +177,9 @@ def upgrade() -> None:
         """
         CREATE TABLE knowledge_chunks (
             id UUID PRIMARY KEY,
-            source_type TEXT NOT NULL CHECK (
-                source_type IN ('INCIDENT', 'SOP', 'TROUBLESHOOTING', 'GUIDELINE')
-            ),
+            source_type TEXT NOT NULL,
             source_id TEXT NOT NULL,
-            chunk_index INTEGER NOT NULL CHECK (chunk_index >= 0),
+            chunk_index INTEGER NOT NULL,
             title TEXT NOT NULL,
             content TEXT NOT NULL,
             metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -191,6 +189,10 @@ def upgrade() -> None:
             source_version INTEGER NOT NULL DEFAULT 1,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT ck_knowledge_source_type CHECK (
+                source_type IN ('INCIDENT', 'SOP', 'TROUBLESHOOTING', 'GUIDELINE')
+            ),
+            CONSTRAINT ck_knowledge_chunk_index CHECK (chunk_index >= 0),
             CONSTRAINT uq_knowledge_source_chunk UNIQUE (source_type, source_id, chunk_index)
         );
         """

@@ -781,8 +781,57 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
 
         # 4. Run OutboxPublisherWorker -> Redis Streams -> EventConsumerWorker
         publisher = OutboxPublisherWorker(self.db, self.redis)
-        pub_stats = publisher.run_once()
+        original_publish = self.redis.publish_stream_event
+        committed_claims: list[str] = []
+
+        def assert_claim_committed(**event):
+            # A second connection must see the lease before the Redis network call.
+            # If the publisher holds its claim transaction open during xadd, this
+            # read sees the previous committed row state and the assertion fails.
+            with self.db.read_connection() as conn:
+                lease = conn.execute(
+                    text(
+                        """
+                        SELECT lease_owner, lease_expires_at, published_at
+                        FROM event_outbox
+                        WHERE event_id = :event_id
+                        """
+                    ),
+                    {"event_id": event["event_id"]},
+                ).mappings().first()
+            self.assertIsNotNone(lease)
+            self.assertTrue(str(lease["lease_owner"]).startswith("outbox-"))
+            self.assertIsNotNone(lease["lease_expires_at"])
+            self.assertIsNone(lease["published_at"])
+            committed_claims.append(event["event_id"])
+            return original_publish(**event)
+
+        self.redis.publish_stream_event = assert_claim_committed
+        try:
+            pub_stats = publisher.run_once()
+        finally:
+            self.redis.publish_stream_event = original_publish
+
         self.assertGreaterEqual(pub_stats["published"], 5)
+        self.assertGreaterEqual(len(committed_claims), 5)
+        with self.db.read_connection() as conn:
+            self.assertEqual(
+                int(
+                    conn.execute(
+                        text(
+                            """
+                            SELECT COUNT(*)
+                            FROM event_outbox
+                            WHERE published_at IS NULL
+                               OR lease_owner IS NOT NULL
+                               OR lease_expires_at IS NOT NULL
+                            """
+                        )
+                    ).scalar()
+                    or 0
+                ),
+                0,
+            )
 
         consumer = EventConsumerWorker(self.db, self.redis, self.app.intelligence, consumer_name="test-c1")
         cons_stats = consumer.run_once(block_ms=100)
