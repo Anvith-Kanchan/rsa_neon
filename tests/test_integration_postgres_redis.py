@@ -162,6 +162,10 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         self.assertEqual(coverage.status_code, 200)
         self.assertEqual(coverage.get_json()["items"], [])
 
+        coverage = self.client.get("/api/v1/analytics/coverage")
+        self.assertEqual(coverage.status_code, 200)
+        self.assertEqual(coverage.get_json()["items"], [])
+
         workload = self.client.get("/api/v1/analytics/partners/workload")
         self.assertEqual(workload.status_code, 200)
         self.assertEqual(workload.get_json()["count"], 3)
