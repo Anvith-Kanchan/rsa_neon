@@ -553,7 +553,7 @@ class RoadsideAssistWSGIApp:
             raise ValidationAppError("date_from must be on or before date_to.")
         if date_from and date_to and (date.fromisoformat(date_to) - date.fromisoformat(date_from)).days > 366:
             raise ValidationAppError("Analytics date range cannot exceed 367 calendar days.")
-        if pincode and not re.fullmatch(r"\\d{6}", pincode):
+        if pincode and not re.fullmatch(r"\d{6}", pincode):
             raise ValidationAppError("pincode must contain exactly six digits.")
         if issue_type and issue_type not in {"Battery", "Tyre", "Towing", "Lockout"}:
             raise ValidationAppError("issue_type is not supported.")
@@ -602,9 +602,16 @@ class RoadsideAssistWSGIApp:
         raw_horizon = request.args.get("horizon_days", "7")
         if not raw_horizon.isdigit():
             raise ValidationAppError("horizon_days must be an integer.")
+        date_to = request.args.get("date_to") or None
+        if date_to:
+            try:
+                from datetime import date
+                date.fromisoformat(date_to)
+            except ValueError as exc:
+                raise ValidationAppError("date_to must use YYYY-MM-DD format.") from exc
         try:
             result = self.analytics.forecast(
-                date_to=request.args.get("date_to") or None,
+                date_to=date_to,
                 horizon_days=int(raw_horizon),
             )
         except ValueError as exc:
