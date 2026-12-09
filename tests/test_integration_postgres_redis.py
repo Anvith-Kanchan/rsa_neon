@@ -338,14 +338,14 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
             embedding_provider=self.embedder,
             llm_provider=self.llm,
         )
-        admin = self._client_for_role("admin")
         token = next(item["token"] for item in self.settings.api_tokens if item["role"] == "admin")
-        production_client = Client(production_app, headers={"Authorization": f"Bearer {token}"})
-        session = production_client.get("/api/v1/session")
+        production_client = Client(production_app)
+        headers = {"Authorization": f"Bearer {token}"}
+        session = production_client.get("/api/v1/session", headers=headers)
         self.assertEqual(session.status_code, 200)
         self.assertFalse(session.get_json()["demo_tools_enabled"])
         self.assertFalse(session.get_json()["demo_reset_enabled"])
-        self.assertEqual(production_client.get("/api/v1/analytics/demo").status_code, 404)
+        self.assertEqual(production_client.get("/api/v1/analytics/demo", headers=headers).status_code, 404)
 
     def test_analytics_cache_hits_and_invalidates_after_request_creation(self) -> None:
         first = self.client.get("/api/v1/analytics/overview")

@@ -24,6 +24,7 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rsa_worker') \gexec
 
 GRANT rsa_api_runtime TO rsa_api;
 GRANT rsa_worker_runtime TO rsa_worker;
+REVOKE CONNECT ON DATABASE rsa_neon FROM PUBLIC;
 GRANT CONNECT ON DATABASE rsa_neon TO rsa_migrator, rsa_api_runtime, rsa_worker_runtime;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO rsa_api_runtime, rsa_worker_runtime;
