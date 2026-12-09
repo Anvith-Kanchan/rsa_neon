@@ -18,6 +18,8 @@ COPY requirements*.txt /app/
 RUN pip install --upgrade pip && pip install -r "/app/${REQUIREMENTS_FILE}"
 
 RUN useradd --create-home --uid 10001 appuser
+RUN mkdir -p /home/appuser/.cache/huggingface \
+    && chown -R appuser:appuser /home/appuser/.cache
 COPY --chown=appuser:appuser . /app
 USER appuser
 ENV HF_HOME=/home/appuser/.cache/huggingface
