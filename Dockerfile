@@ -24,4 +24,4 @@ ENV HF_HOME=/home/appuser/.cache/huggingface
 
 EXPOSE 8000
 
-CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "--threads", "8", "--timeout", "120", "app.wsgi:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "--threads", "16", "--timeout", "120", "app.wsgi:app"]
