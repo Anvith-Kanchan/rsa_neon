@@ -794,17 +794,18 @@
             </div>
             <p>${esc(result.excerpt)}</p>
             <small>${esc(result.similarity_note)} · Similarity ${esc(result.similarity)}</small>
-            ${result.source_type === "INCIDENT" ? `
-              <div class="form-actions">
-                <button type="button" class="btn btn-ghost btn-sm" data-open-incident="${esc(result.source_id)}">Open incident</button>
-                <label class="incident-select"><input type="checkbox" data-compare-incident="${esc(result.source_id)}" /> Select to compare</label>
-              </div>
-            ` : ""}
+            <div class="form-actions">
+              <button type="button" class="btn btn-ghost btn-sm" data-open-source-type="${esc(result.source_type)}" data-open-source-id="${esc(result.source_id)}">Open source</button>
+              ${result.source_type === "INCIDENT" ? `<label class="incident-select"><input type="checkbox" data-compare-incident="${esc(result.source_id)}" /> Select to compare</label>` : ""}
+            </div>
           </article>
         `).join("")}
       `;
-      output.querySelectorAll("[data-open-incident]").forEach((button) => {
-        button.addEventListener("click", () => loadIncidentDetail(button.getAttribute("data-open-incident")));
+      output.querySelectorAll("[data-open-source-type]").forEach((button) => {
+        button.addEventListener("click", () => openIntelligenceSource(
+          button.getAttribute("data-open-source-type"),
+          button.getAttribute("data-open-source-id")
+        ));
       });
       output.querySelectorAll("[data-compare-incident]").forEach((checkbox) => {
         checkbox.addEventListener("change", () => {
@@ -822,6 +823,29 @@
           document.getElementById("btn-compare-incidents").disabled = state.selectedIncidentIds.length < 2;
         });
       });
+    } catch (error) {
+      output.innerHTML = `<p class="result-banner err">${esc(error.message)}</p>`;
+    }
+  }
+
+  async function openIntelligenceSource(sourceType, sourceId) {
+    if (sourceType === "INCIDENT") {
+      return loadIncidentDetail(sourceId);
+    }
+    const output = document.getElementById("incident-detail");
+    output.innerHTML = '<p class="muted">Loading cited operational document...</p>';
+    try {
+      const url = `/api/v1/intelligence/sources/${encodeURIComponent(sourceId)}?source_type=${encodeURIComponent(sourceType)}`;
+      const res = await apiRequest(url);
+      if (!res.ok) throw new Error(res.data?.error?.message || "Unable to load cited source.");
+      const source = res.data.source;
+      output.innerHTML = `
+        <article class="incident-detail-card">
+          <h3>${esc(source.title)}</h3>
+          <p class="muted">${esc(source.source_type)}:${esc(source.source_id)} · Version ${esc(source.source_version)}</p>
+          ${source.chunks.map((chunk) => `<section class="source-chunk"><h4>${esc(chunk.title)}</h4><p>${esc(chunk.content)}</p></section>`).join("")}
+        </article>
+      `;
     } catch (error) {
       output.innerHTML = `<p class="result-banner err">${esc(error.message)}</p>`;
     }
@@ -898,10 +922,17 @@
               <span class="badge badge-COMPLETED">Similarity ${esc(citation.similarity)}</span>
             </div>
             <p>${esc(citation.excerpt)}</p>
+            <button type="button" class="btn btn-ghost btn-sm" data-open-source-type="${esc(citation.source_type)}" data-open-source-id="${esc(citation.source_id)}">Open cited source</button>
           </article>
         `).join("")}
       </section>
     `).join("");
+    output.querySelectorAll("[data-open-source-type]").forEach((button) => {
+      button.addEventListener("click", () => openIntelligenceSource(
+        button.getAttribute("data-open-source-type"),
+        button.getAttribute("data-open-source-id")
+      ));
+    });
   }
 
   async function askIntelligenceAssistant(evt) {
