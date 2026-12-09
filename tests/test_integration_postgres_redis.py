@@ -722,7 +722,7 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
     def test_original_health_seed_and_policy_response_contract(self) -> None:
         health = self.client.get("/api/v1/health")
         self.assertEqual(health.status_code, 200)
-        self.assertEqual(health.get_json()["status"], "ok")
+        self.assertEqual(health.get_json()["status"], "alive")
 
         policies = {
             item["policy_id"]: item

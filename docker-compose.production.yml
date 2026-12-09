@@ -101,6 +101,7 @@ services:
     environment:
       APP_ENV: production
       AUTH_ENABLED: "true"
+      TRUSTED_PROXY_HOPS: "1"
       DATABASE_URL: !reset null
       DATABASE_URL_FILE: /run/secrets/worker_database_url
       REDIS_URL: !reset null
