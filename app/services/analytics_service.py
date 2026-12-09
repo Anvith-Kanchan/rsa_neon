@@ -220,10 +220,12 @@ class AnalyticsService:
 
     def demand_issues(
         self, *, date_from: str | None = None, date_to: str | None = None,
-        pincode: str | None = None, status: str | None = None,
+        pincode: str | None = None, issue_type: str | None = None,
+        status: str | None = None,
     ) -> dict[str, Any]:
         where, params = self._where(
-            date_from=date_from, date_to=date_to, pincode=pincode, status=status,
+            date_from=date_from, date_to=date_to, pincode=pincode,
+            issue_type=issue_type, status=status,
         )
         query = text(
             f"""
