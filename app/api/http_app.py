@@ -31,6 +31,7 @@ from app.infrastructure.redis.client import RedisRuntime
 from app.repositories.outbox_repository import OutboxRepository
 from app.seed import ensure_seed_data, reset_to_seed_data
 from app.services.assist_service import AssistService
+from app.services.analytics_service import AnalyticsService
 from app.services.intelligence_service import IntelligenceService
 from app.security.auth import Principal, authenticate_request, require_roles
 
@@ -98,6 +99,7 @@ class RoadsideAssistWSGIApp:
             redis_runtime=self.redis,
             cache_ttl_seconds=self.settings.redis_cache_ttl_seconds,
         )
+        self.analytics = AnalyticsService(self.db)
         self.intelligence = IntelligenceService(
             self.db,
             embedding_provider=self.embedding_provider,
@@ -137,6 +139,12 @@ class RoadsideAssistWSGIApp:
                 Rule("/api/v1/intelligence/search", endpoint="intelligence_search", methods=["POST"]),
                 Rule("/api/v1/intelligence/ask", endpoint="intelligence_ask", methods=["POST"]),
                 Rule("/api/v1/intelligence/ingest", endpoint="intelligence_ingest", methods=["POST"]),
+                Rule("/api/v1/analytics/overview", endpoint="analytics_overview", methods=["GET"]),
+                Rule("/api/v1/analytics/demand/trends", endpoint="analytics_trends", methods=["GET"]),
+                Rule("/api/v1/analytics/demand/pincodes", endpoint="analytics_pincodes", methods=["GET"]),
+                Rule("/api/v1/analytics/demand/issues", endpoint="analytics_issues", methods=["GET"]),
+                Rule("/api/v1/analytics/partners/workload", endpoint="analytics_partner_workload", methods=["GET"]),
+                Rule("/api/v1/analytics/forecast", endpoint="analytics_forecast", methods=["GET"]),
                 Rule("/api/v1/admin/reset", endpoint="admin_reset", methods=["POST"]),
             ]
         )
@@ -217,6 +225,12 @@ class RoadsideAssistWSGIApp:
             "intelligence_search": {"admin", "dispatcher"},
             "intelligence_ask": {"admin", "dispatcher"},
             "intelligence_ingest": {"admin"},
+            "analytics_overview": {"admin", "dispatcher"},
+            "analytics_trends": {"admin", "dispatcher"},
+            "analytics_pincodes": {"admin", "dispatcher"},
+            "analytics_issues": {"admin", "dispatcher"},
+            "analytics_partner_workload": {"admin", "dispatcher"},
+            "analytics_forecast": {"admin", "dispatcher"},
             "admin_reset": {"admin"},
         }
         allowed = access.get(endpoint)
@@ -518,6 +532,84 @@ class RoadsideAssistWSGIApp:
         kb_summary = self.intelligence.ingest_knowledge_directory(KNOWLEDGE_DIR)
         incident_summary = self.intelligence.backfill_completed_incidents()
         return self._json_response({"knowledge_base": kb_summary, "incidents": incident_summary})
+
+    @staticmethod
+    def _analytics_filters(request: Request) -> dict[str, str | None]:
+        from datetime import date
+
+        date_from = request.args.get("date_from") or None
+        date_to = request.args.get("date_to") or None
+        pincode = request.args.get("pincode") or None
+        issue_type = request.args.get("issue_type") or None
+        status = request.args.get("status") or None
+        try:
+            if date_from:
+                date.fromisoformat(date_from)
+            if date_to:
+                date.fromisoformat(date_to)
+        except ValueError as exc:
+            raise ValidationAppError("Dates must use YYYY-MM-DD format.") from exc
+        if date_from and date_to and date_from > date_to:
+            raise ValidationAppError("date_from must be on or before date_to.")
+        if date_from and date_to and (date.fromisoformat(date_to) - date.fromisoformat(date_from)).days > 366:
+            raise ValidationAppError("Analytics date range cannot exceed 367 calendar days.")
+        if pincode and not re.fullmatch(r"\\d{6}", pincode):
+            raise ValidationAppError("pincode must contain exactly six digits.")
+        if issue_type and issue_type not in {"Battery", "Tyre", "Towing", "Lockout"}:
+            raise ValidationAppError("issue_type is not supported.")
+        if status and status not in {"OPEN", "ASSIGNED", "EN_ROUTE", "ARRIVED", "COMPLETED", "CANCELLED"}:
+            raise ValidationAppError("status is not supported.")
+        return {
+            "date_from": date_from,
+            "date_to": date_to,
+            "pincode": pincode,
+            "issue_type": issue_type,
+            "status": status,
+        }
+
+    def analytics_overview(self, _request: Request) -> Response:
+        return self._json_response(self.analytics.overview())
+
+    def analytics_trends(self, request: Request) -> Response:
+        filters = self._analytics_filters(request)
+        granularity = request.args.get("granularity", "daily")
+        try:
+            result = self.analytics.demand_trends(granularity=granularity, **filters)
+        except ValueError as exc:
+            raise ValidationAppError(str(exc)) from exc
+        return self._json_response(result)
+
+    def analytics_pincodes(self, request: Request) -> Response:
+        filters = self._analytics_filters(request)
+        raw_limit = request.args.get("limit", "20")
+        if not raw_limit.isdigit():
+            raise ValidationAppError("limit must be a positive integer.")
+        return self._json_response(
+            self.analytics.demand_pincodes(limit=int(raw_limit), **{
+                key: value for key, value in filters.items()
+                if key != "pincode"
+            })
+        )
+
+    def analytics_issues(self, request: Request) -> Response:
+        filters = self._analytics_filters(request)
+        return self._json_response(self.analytics.demand_issues(**filters))
+
+    def analytics_partner_workload(self, _request: Request) -> Response:
+        return self._json_response(self.analytics.partner_workload())
+
+    def analytics_forecast(self, request: Request) -> Response:
+        raw_horizon = request.args.get("horizon_days", "7")
+        if not raw_horizon.isdigit():
+            raise ValidationAppError("horizon_days must be an integer.")
+        try:
+            result = self.analytics.forecast(
+                date_to=request.args.get("date_to") or None,
+                horizon_days=int(raw_horizon),
+            )
+        except ValueError as exc:
+            raise ValidationAppError(str(exc)) from exc
+        return self._json_response(result)
 
     def admin_reset(self, _request: Request) -> Response:
         if not self.settings.allow_demo_reset:
