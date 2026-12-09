@@ -161,6 +161,34 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         self.assertTrue(self.app._sse_slots.acquire(blocking=False))
         self.app._sse_slots.release()
 
+    def test_incident_detail_and_comparison_are_redacted_and_deterministic(self) -> None:
+        first = self._create_sample(issue_type="Battery", pincode="560102", note="dead battery clicking relay")
+        second = self._create_sample(issue_type="Battery", pincode="560103", note="dead battery clicking relay")
+        first_id = first.get_json()["request"]["request_id"]
+        second_id = second.get_json()["request"]["request_id"]
+
+        detail = self.client.get(f"/api/v1/intelligence/incidents/{first_id}")
+        self.assertEqual(detail.status_code, 200)
+        incident = detail.get_json()["incident"]
+        self.assertTrue(incident["redacted"])
+        self.assertEqual(incident["issue_type"], "Battery")
+        self.assertNotIn("+91-9876543210", incident["redacted_summary"])
+        self.assertNotIn("KA-01-MJ-4821", incident["redacted_summary"])
+        self.assertTrue(all("note" not in item and "changed_by" not in item for item in incident["history"]))
+
+        comparison = self.client.post(
+            "/api/v1/intelligence/compare",
+            json={"incident_ids": [first_id, second_id]},
+        )
+        self.assertEqual(comparison.status_code, 200)
+        payload = comparison.get_json()
+        self.assertEqual(payload["count"], 2)
+        self.assertEqual(payload["common_attributes"]["issue_type"], "Battery")
+        self.assertEqual(payload["comparison_basis"].startswith("Exact structured-field equality"), True)
+
+        customer = self._client_for_role("customer")
+        self.assertEqual(customer.get(f"/api/v1/intelligence/incidents/{first_id}").status_code, 403)
+
     def test_analytics_endpoints_are_role_scoped_and_postgres_backed(self) -> None:
         anonymous = Client(self.app)
         self.assertEqual(anonymous.get("/api/v1/analytics/overview").status_code, 401)
