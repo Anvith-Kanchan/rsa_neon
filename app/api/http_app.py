@@ -145,6 +145,7 @@ class RoadsideAssistWSGIApp:
                 Rule("/api/v1/analytics/demand/issues", endpoint="analytics_issues", methods=["GET"]),
                 Rule("/api/v1/analytics/partners/workload", endpoint="analytics_partner_workload", methods=["GET"]),
                 Rule("/api/v1/analytics/forecast", endpoint="analytics_forecast", methods=["GET"]),
+                Rule("/api/v1/analytics/coverage", endpoint="analytics_coverage", methods=["GET"]),
                 Rule("/api/v1/admin/reset", endpoint="admin_reset", methods=["POST"]),
             ]
         )
@@ -231,6 +232,7 @@ class RoadsideAssistWSGIApp:
             "analytics_issues": {"admin", "dispatcher"},
             "analytics_partner_workload": {"admin", "dispatcher"},
             "analytics_forecast": {"admin", "dispatcher"},
+            "analytics_coverage": {"admin", "dispatcher"},
             "admin_reset": {"admin"},
         }
         allowed = access.get(endpoint)
@@ -597,6 +599,9 @@ class RoadsideAssistWSGIApp:
 
     def analytics_partner_workload(self, _request: Request) -> Response:
         return self._json_response(self.analytics.partner_workload())
+
+    def analytics_coverage(self, _request: Request) -> Response:
+        return self._json_response(self.analytics.coverage_mismatch())
 
     def analytics_forecast(self, request: Request) -> Response:
         raw_horizon = request.args.get("horizon_days", "7")
