@@ -2,7 +2,7 @@
 
 ## API access tokens
 
-When `AUTH_ENABLED=true` (the default), every API route except the static frontend, static assets, and liveness probe requires a Bearer token. Configure a JSON token registry using `API_TOKENS_JSON`:
+When `AUTH_ENABLED=true` (the default), API routes require a Bearer token except the static frontend/assets, liveness probe, and legacy `GET /api/v1/health` probe. Configure a JSON token registry using `API_TOKENS_JSON`:
 
 - `admin`: demo reset, knowledge ingestion, operational metrics, and all dispatcher operations.
 - `dispatcher`: request/partner operations, event stream, and intelligence search/ask.

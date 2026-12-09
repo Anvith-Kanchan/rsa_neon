@@ -194,7 +194,7 @@ class RoadsideAssistWSGIApp:
         return principal
 
     def _authorize(self, request: Request, endpoint: str) -> None:
-        if endpoint in {"serve_index", "serve_static", "health_live"}:
+        if endpoint in {"serve_index", "serve_static", "health_live", "health"}:
             return
         principal = authenticate_request(
             request,
@@ -298,7 +298,11 @@ class RoadsideAssistWSGIApp:
         )
 
     def health(self, request: Request) -> Response:
-        return self.health_ready(request)
+        response = self.health_ready(request)
+        payload = response.get_json(silent=True) or {}
+        payload["demo_reset_enabled"] = self.settings.allow_demo_reset
+        response.set_data(json.dumps(payload, ensure_ascii=False))
+        return response
 
     def ops_metrics(self, _request: Request) -> Response:
         with self.db.read_connection() as conn:
@@ -377,7 +381,11 @@ class RoadsideAssistWSGIApp:
         record = self.service.get_request(request_id)
         self._enforce_policy_scope(request, policy_id=record["policy_id"])
         history = record.get("status_history", [])
-        return self._json_response({"history": history, "count": len(history)})
+        return self._json_response({
+            "assistance_request_id": request_id.strip().upper(),
+            "history": history,
+            "count": len(history),
+        })
 
     def eligible_partners(self, request: Request, request_id: str) -> Response:
         include_ineligible = request.args.get("include_ineligible", "false").lower() in {
@@ -558,6 +566,13 @@ class RoadsideAssistWSGIApp:
                 },
                 status=500,
             )
+
+        # Keep the legacy trace identifier in JSON as well as the response header.
+        if response.is_json:
+            response_payload = response.get_json(silent=True)
+            if isinstance(response_payload, dict):
+                response_payload["request_id"] = trace_id
+                response.set_data(json.dumps(response_payload, ensure_ascii=False))
 
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         response.headers["X-Request-ID"] = trace_id

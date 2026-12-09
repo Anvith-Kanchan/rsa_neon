@@ -137,6 +137,11 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
 
     def test_authentication_policy_scope_security_headers_and_legacy_history(self) -> None:
         anonymous = Client(self.app)
+        public_health = anonymous.get("/api/v1/health")
+        self.assertEqual(public_health.status_code, 200)
+        self.assertEqual(public_health.get_json()["request_id"], public_health.headers["X-Request-ID"])
+        self.assertIn("demo_reset_enabled", public_health.get_json())
+
         denied = anonymous.get("/api/v1/requests")
         self.assertEqual(denied.status_code, 401)
         self.assertEqual(denied.get_json()["error"]["code"], "UNAUTHENTICATED")
@@ -144,11 +149,15 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         self.assertEqual(denied.headers["X-Frame-Options"], "DENY")
         self.assertIn("Bearer", denied.headers["WWW-Authenticate"])
 
-        req = self._create_sample().get_json()["request"]
+        created_response = self._create_sample()
+        req = created_response.get_json()["request"]
+        self.assertEqual(created_response.get_json()["request_id"], created_response.headers["X-Request-ID"])
         customer = self._client_for_role("customer")
         history = customer.get(f"/api/v1/requests/{req['request_id']}/history")
         self.assertEqual(history.status_code, 200)
         self.assertEqual(history.get_json()["count"], 1)
+        self.assertEqual(history.get_json()["assistance_request_id"], req["request_id"])
+        self.assertEqual(history.get_json()["request_id"], history.headers["X-Request-ID"])
 
         customer_payload = {
             "policy_id": "RSA-101",
@@ -167,6 +176,9 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
 
         wrong_policy = customer.get("/api/v1/requests?policy_id=BASIC-202")
         self.assertEqual(wrong_policy.status_code, 403)
+        customer_list = customer.get("/api/v1/requests")
+        self.assertEqual(customer_list.status_code, 200)
+        self.assertEqual(customer_list.get_json()["request_id"], customer_list.headers["X-Request-ID"])
         wrong_create = customer.post(
             "/api/v1/requests",
             json={

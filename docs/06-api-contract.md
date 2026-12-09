@@ -39,3 +39,8 @@ The existing error identifiers remain stable: `POLICY_NO_RSA_COVERAGE`, `PARTNER
 ## Authentication
 
 All API endpoints except liveness and static frontend resources require a Bearer token when `AUTH_ENABLED=true`. Customer tokens are policy-scoped. Dispatcher and admin privileges are documented in `docs/11-authentication-and-release-hardening.md`. Demo reset requires an admin token and `ALLOW_DEMO_RESET=true`; the setting defaults to false.
+
+
+## Legacy response-envelope compatibility
+
+Legacy API responses retain the top-level `request_id` trace identifier, matching the `X-Request-ID` response header. The request-history route also returns `assistance_request_id` alongside `history` and `count`. The legacy `GET /api/v1/health` endpoint remains readable without a token; operational metrics and sensitive business endpoints still require role-scoped Bearer authentication.
