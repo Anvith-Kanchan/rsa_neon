@@ -257,6 +257,8 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
 
         invalid = self.client.get("/api/v1/analytics/demand/trends?date_from=not-a-date")
         self.assertEqual(invalid.status_code, 400)
+        invalid_pincode = self.client.get("/api/v1/analytics/demand/pincodes?pincode=000000")
+        self.assertEqual(invalid_pincode.status_code, 400)
         self.assertEqual(invalid.get_json()["error"]["code"], "VALIDATION_ERROR")
 
     def test_authentication_policy_scope_security_headers_and_legacy_history(self) -> None:
