@@ -413,7 +413,7 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         with patch.object(self.redis, "check_rate_limit", side_effect=__import__("redis").exceptions.ConnectionError("redis down")):
             response = Client(production_app).get(
                 "/api/v1/partners",
-                headers={"Authorization": f"Bearer {self.settings.api_tokens[0]['token']}"},
+                headers={"Authorization": "Bearer " + next(item["token"] for item in self.settings.api_tokens if item["role"] == "admin")},
             )
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.get_json()["error"]["code"], "RATE_LIMITER_UNAVAILABLE")

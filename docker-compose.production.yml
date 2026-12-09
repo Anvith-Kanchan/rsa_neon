@@ -12,10 +12,13 @@ services:
       retries: 15
     networks: [backend]
     secrets: [postgres_bootstrap_password, rsa_api_db_password, rsa_worker_db_password, rsa_migrator_db_password]
-    volumes:
+    volumes: !override
+      - rsa_prod_pgdata:/var/lib/postgresql/data
       - ./deploy/postgres/01-create-runtime-roles.sh:/docker-entrypoint-initdb.d/01-create-runtime-roles.sh:ro
   redis:
     ports: !reset []
+    volumes: !override
+      - rsa_prod_redisdata:/data
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--protected-mode", "yes", "--aclfile", "/run/secrets/redis_users_acl"]
     networks: [backend]
     secrets: [redis_users_acl]
@@ -26,16 +29,22 @@ services:
       ALLOW_DEMO_RESET: "false"
       DATABASE_URL: !reset null
       DATABASE_URL_FILE: /run/secrets/migration_database_url
+      REDIS_URL: !reset null
+      REDIS_URL_FILE: /run/secrets/redis_url
+      TRUSTED_PROXY_HOPS: "1"
       API_TOKENS_JSON: !reset null
       API_TOKENS_JSON_FILE: /run/secrets/api_tokens_json
     networks: [backend]
-    secrets: [migration_database_url, api_tokens_json]
+    secrets: [migration_database_url, redis_url, api_tokens_json]
   api:
+    volumes: !override
+      - rsa_prod_hf_cache:/home/appuser/.cache/huggingface
     environment:
       APP_ENV: production
       AUTH_ENABLED: "true"
       ALLOW_DEMO_RESET: "false"
       ENABLE_HSTS: "true"
+      TRUSTED_PROXY_HOPS: "1"
       DATABASE_URL: !reset null
       DATABASE_URL_FILE: /run/secrets/api_database_url
       REDIS_URL: !reset null
@@ -54,6 +63,7 @@ services:
     environment:
       APP_ENV: production
       AUTH_ENABLED: "true"
+      TRUSTED_PROXY_HOPS: "1"
       DATABASE_URL: !reset null
       DATABASE_URL_FILE: /run/secrets/worker_database_url
       REDIS_URL: !reset null
@@ -67,6 +77,8 @@ services:
     networks: [backend]
     secrets: [worker_database_url, redis_url, api_tokens_json]
   event-worker:
+    volumes: !override
+      - rsa_prod_hf_cache:/home/appuser/.cache/huggingface
     environment:
       APP_ENV: production
       AUTH_ENABLED: "true"
@@ -114,3 +126,11 @@ secrets:
     file: ${RSA_API_TOKENS_JSON_FILE:?Set RSA_API_TOKENS_JSON_FILE}
   redis_users_acl:
     file: ${RSA_REDIS_ACL_FILE:?Set RSA_REDIS_ACL_FILE}
+
+volumes:
+  rsa_prod_pgdata:
+    name: rsa_prod_pgdata
+  rsa_prod_redisdata:
+    name: rsa_prod_redisdata
+  rsa_prod_hf_cache:
+    name: rsa_prod_hf_cache

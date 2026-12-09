@@ -78,6 +78,7 @@ class Settings:
     environment: str
     enable_hsts: bool
     api_rate_limit_requests_per_minute: int
+    trusted_proxy_hops: int
 
     @classmethod
     def from_env(
@@ -112,6 +113,11 @@ class Settings:
             raise ValueError("AUTH_ENABLED cannot be disabled when APP_ENV=production.")
         if environment == "production" and allow_reset:
             raise ValueError("ALLOW_DEMO_RESET must be false when APP_ENV=production.")
+        trusted_proxy_hops = int(_env_value("TRUSTED_PROXY_HOPS", "0"))
+        if not 0 <= trusted_proxy_hops <= 5:
+            raise ValueError("TRUSTED_PROXY_HOPS must be between 0 and 5.")
+        if environment == "production" and trusted_proxy_hops < 1:
+            raise ValueError("Production requires TRUSTED_PROXY_HOPS >= 1 behind a trusted TLS ingress.")
         if environment == "production":
             for secret_name in ("DATABASE_URL", "REDIS_URL", "API_TOKENS_JSON"):
                 if not os.getenv(secret_name) and not os.getenv(f"{secret_name}_FILE"):
@@ -235,4 +241,5 @@ class Settings:
             environment=environment,
             enable_hsts=_env_bool("ENABLE_HSTS", environment == "production"),
             api_rate_limit_requests_per_minute=int(_env_value("API_RATE_LIMIT_REQUESTS_PER_MINUTE", "240")),
+            trusted_proxy_hops=trusted_proxy_hops,
         )
