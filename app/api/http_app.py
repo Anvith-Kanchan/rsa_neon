@@ -378,7 +378,6 @@ class RoadsideAssistWSGIApp:
         return self._json_response({
             "status": "alive",
             "service": "acko-roadside-assist-neon",
-            "demo_reset_enabled": self.settings.allow_demo_reset,
         })
 
     def session_info(self, request: Request) -> Response:

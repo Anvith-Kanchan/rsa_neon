@@ -423,7 +423,8 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         public_health = anonymous.get("/api/v1/health")
         self.assertEqual(public_health.status_code, 200)
         self.assertEqual(public_health.get_json()["request_id"], public_health.headers["X-Request-ID"])
-        self.assertIn("demo_reset_enabled", public_health.get_json())
+        self.assertNotIn("dependencies", public_health.get_json())
+        self.assertNotIn("demo_reset_enabled", public_health.get_json())
 
         denied = anonymous.get("/api/v1/requests")
         self.assertEqual(denied.status_code, 401)

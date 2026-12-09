@@ -1,0 +1,116 @@
+services:
+  postgres:
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: !reset null
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_bootstrap_password
+    ports: !reset []
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d rsa_neon"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks: [backend]
+    secrets: [postgres_bootstrap_password, rsa_api_db_password, rsa_worker_db_password, rsa_migrator_db_password]
+    volumes:
+      - ./deploy/postgres/01-create-runtime-roles.sh:/docker-entrypoint-initdb.d/01-create-runtime-roles.sh:ro
+  redis:
+    ports: !reset []
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--protected-mode", "yes", "--aclfile", "/run/secrets/redis_users_acl"]
+    networks: [backend]
+    secrets: [redis_users_acl]
+  migrate:
+    environment:
+      APP_ENV: production
+      AUTH_ENABLED: "true"
+      ALLOW_DEMO_RESET: "false"
+      DATABASE_URL: !reset null
+      DATABASE_URL_FILE: /run/secrets/migration_database_url
+      API_TOKENS_JSON: !reset null
+      API_TOKENS_JSON_FILE: /run/secrets/api_tokens_json
+    networks: [backend]
+    secrets: [migration_database_url, api_tokens_json]
+  api:
+    environment:
+      APP_ENV: production
+      AUTH_ENABLED: "true"
+      ALLOW_DEMO_RESET: "false"
+      ENABLE_HSTS: "true"
+      DATABASE_URL: !reset null
+      DATABASE_URL_FILE: /run/secrets/api_database_url
+      REDIS_URL: !reset null
+      REDIS_URL_FILE: /run/secrets/redis_url
+      API_TOKENS_JSON: !reset null
+      API_TOKENS_JSON_FILE: /run/secrets/api_tokens_json
+    ports: !reset []
+    read_only: true
+    tmpfs: [/tmp:rw,noexec,nosuid,size=64m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks: [edge, backend, egress]
+    secrets: [api_database_url, redis_url, api_tokens_json]
+  outbox-publisher:
+    environment:
+      APP_ENV: production
+      AUTH_ENABLED: "true"
+      DATABASE_URL: !reset null
+      DATABASE_URL_FILE: /run/secrets/worker_database_url
+      REDIS_URL: !reset null
+      REDIS_URL_FILE: /run/secrets/redis_url
+      API_TOKENS_JSON: !reset null
+      API_TOKENS_JSON_FILE: /run/secrets/api_tokens_json
+    read_only: true
+    tmpfs: [/tmp:rw,noexec,nosuid,size=32m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [backend]
+    secrets: [worker_database_url, redis_url, api_tokens_json]
+  event-worker:
+    environment:
+      APP_ENV: production
+      AUTH_ENABLED: "true"
+      DATABASE_URL: !reset null
+      DATABASE_URL_FILE: /run/secrets/worker_database_url
+      REDIS_URL: !reset null
+      REDIS_URL_FILE: /run/secrets/redis_url
+      API_TOKENS_JSON: !reset null
+      API_TOKENS_JSON_FILE: /run/secrets/api_tokens_json
+    read_only: true
+    tmpfs: [/tmp:rw,noexec,nosuid,size=64m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [backend, egress]
+    secrets: [worker_database_url, redis_url, api_tokens_json]
+networks:
+  backend:
+    name: rsa-production-backend
+    internal: true
+  edge:
+    name: rsa-production-edge
+    driver: bridge
+    attachable: true
+  egress:
+    name: rsa-production-egress
+    driver: bridge
+secrets:
+  postgres_bootstrap_password:
+    file: ${RSA_POSTGRES_BOOTSTRAP_PASSWORD_FILE:?Set RSA_POSTGRES_BOOTSTRAP_PASSWORD_FILE}
+  rsa_api_db_password:
+    file: ${RSA_API_DB_PASSWORD_FILE:?Set RSA_API_DB_PASSWORD_FILE}
+  rsa_worker_db_password:
+    file: ${RSA_WORKER_DB_PASSWORD_FILE:?Set RSA_WORKER_DB_PASSWORD_FILE}
+  rsa_migrator_db_password:
+    file: ${RSA_MIGRATOR_DB_PASSWORD_FILE:?Set RSA_MIGRATOR_DB_PASSWORD_FILE}
+  api_database_url:
+    file: ${RSA_API_DATABASE_URL_FILE:?Set RSA_API_DATABASE_URL_FILE}
+  migration_database_url:
+    file: ${RSA_MIGRATION_DATABASE_URL_FILE:?Set RSA_MIGRATION_DATABASE_URL_FILE}
+  worker_database_url:
+    file: ${RSA_WORKER_DATABASE_URL_FILE:?Set RSA_WORKER_DATABASE_URL_FILE}
+  redis_url:
+    file: ${RSA_REDIS_URL_FILE:?Set RSA_REDIS_URL_FILE}
+  api_tokens_json:
+    file: ${RSA_API_TOKENS_JSON_FILE:?Set RSA_API_TOKENS_JSON_FILE}
+  redis_users_acl:
+    file: ${RSA_REDIS_ACL_FILE:?Set RSA_REDIS_ACL_FILE}
