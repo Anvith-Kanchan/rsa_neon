@@ -660,6 +660,70 @@
       .join("");
   }
 
+  async function loadAnalytics() {
+    const ids = ["analytics-kpis", "analytics-trends", "analytics-issues", "analytics-pincodes", "analytics-partners", "analytics-forecast"];
+    const targets = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
+    targets["analytics-kpis"].innerHTML = '<div class="empty-state">Loading PostgreSQL metrics...</div>';
+    const params = new URLSearchParams();
+    const dateFrom = document.getElementById("analytics-date-from").value;
+    const dateTo = document.getElementById("analytics-date-to").value;
+    if (dateFrom) params.set("date_from", dateFrom);
+    if (dateTo) params.set("date_to", dateTo);
+    const query = params.toString() ? `?${params.toString()}` : "";
+    const [overview, trends, issues, pincodes, partners, forecast] = await Promise.all([
+      apiRequest("/api/v1/analytics/overview"),
+      apiRequest(`/api/v1/analytics/demand/trends${query}`),
+      apiRequest(`/api/v1/analytics/demand/issues${query}`),
+      apiRequest(`/api/v1/analytics/demand/pincodes${query}`),
+      apiRequest("/api/v1/analytics/partners/workload"),
+      apiRequest(`/api/v1/analytics/forecast${dateTo ? `?date_to=${encodeURIComponent(dateTo)}` : ""}`),
+    ]);
+    const failed = [overview, trends, issues, pincodes, partners, forecast].find((item) => !item.ok);
+    if (failed) {
+      const message = failed.data?.error?.message || "Unable to load analytics. Check your dispatcher/admin token and API health.";
+      ids.forEach((id) => { targets[id].innerHTML = `<div class="empty-state">${esc(message)}</div>`; });
+      return;
+    }
+    const o = overview.data;
+    document.getElementById("analytics-as-of").textContent = `Source: PostgreSQL · Snapshot: ${formatTime(o.as_of)} · Filtered tables use the selected date range.`;
+    const kpis = [
+      ["Requests today", o.requests_today], ["Requests this week", o.requests_this_week],
+      ["Completed", o.completed_requests], ["Currently open", o.open_requests],
+      ["Average completion", o.average_completion_seconds == null ? "Not available" : `${Math.round(o.average_completion_seconds / 60)} min`],
+      ["Peak pincode", o.peak_demand_pincode ? `${o.peak_demand_pincode.pincode} · ${o.peak_demand_pincode.request_count}` : "No data"],
+    ];
+    targets["analytics-kpis"].innerHTML = kpis.map(([label, value]) => `<div class="analytics-kpi"><span class="muted">${esc(label)}</span><strong>${esc(value ?? 0)}</strong></div>`).join("");
+    const trendItems = trends.data.items || [];
+    if (!trendItems.length) targets["analytics-trends"].innerHTML = '<div class="empty-state">No requests exist in this date range.</div>';
+    else {
+      const max = Math.max(1, ...trendItems.map((item) => item.request_count));
+      targets["analytics-trends"].innerHTML = trendItems.map((item) => `
+        <div class="analytics-bar-row"><span class="analytics-bar-label">${esc(new Date(item.period).toLocaleDateString(undefined, { month: "short", day: "numeric" }))}</span>
+        <span class="analytics-bar-track"><span class="analytics-bar-fill" style="width:${Math.max(1, item.request_count / max * 100)}%"></span></span><strong>${esc(item.request_count)}</strong></div>`).join("");
+    }
+    const issueItems = issues.data.items || [];
+    targets["analytics-issues"].innerHTML = issueItems.length ? `
+      <table class="data-table analytics-table"><thead><tr><th>Issue</th><th>Requests</th><th>Completed</th><th>Cancelled</th></tr></thead><tbody>
+      ${issueItems.map((x) => `<tr><td>${esc(x.issue_type)}</td><td>${esc(x.request_count)}</td><td>${esc(x.completed)}</td><td>${esc(x.cancelled)}</td></tr>`).join("")}</tbody></table>`
+      : '<div class="empty-state">No issue-category data for this period.</div>';
+    const pinItems = pincodes.data.items || [];
+    targets["analytics-pincodes"].innerHTML = pinItems.length ? `
+      <table class="data-table analytics-table"><thead><tr><th>Pincode</th><th>Total</th><th>Done</th><th>Open</th><th>Cancelled</th><th>Avg response</th></tr></thead><tbody>
+      ${pinItems.map((x) => `<tr><td>${esc(x.pincode)}</td><td>${esc(x.request_count)}</td><td>${esc(x.completed)}</td><td>${esc(x.open)}</td><td>${esc(x.cancelled)}</td><td>${x.average_response_seconds == null ? "—" : `${Math.round(x.average_response_seconds / 60)} min`}</td></tr>`).join("")}</tbody></table>`
+      : '<div class="empty-state">No pincode demand recorded for this period.</div>';
+    const partnerItems = partners.data.items || [];
+    targets["analytics-partners"].innerHTML = partnerItems.length ? `
+      <table class="data-table analytics-table"><thead><tr><th>Partner</th><th>Coverage</th><th>Active</th><th>Available</th><th>Current use</th></tr></thead><tbody>
+      ${partnerItems.map((x) => `<tr><td><strong>${esc(x.partner_id)}</strong><div class="muted">${esc(x.name)}</div></td><td>${esc((x.supported_pincodes || []).join(", "))}</td><td>${esc(x.active_assignments)} / ${esc(x.capacity)}</td><td>${esc(x.available_capacity)}</td><td>${esc(x.current_utilisation_percent)}%</td></tr>`).join("")}</tbody></table>`
+      : '<div class="empty-state">No service partners are configured.</div>';
+    const forecastItems = (forecast.data.items || []).filter((x) => x.status === "forecast");
+    targets["analytics-forecast"].innerHTML = forecastItems.length ? `
+      <p class="muted">${esc(forecast.data.method)} · ${esc(forecast.data.horizon_days)}-day horizon. Only series meeting the minimum history threshold are forecast.</p>
+      <table class="data-table analytics-table"><thead><tr><th>Pincode</th><th>Issue</th><th>Expected / day</th><th>95% daily interval</th><th>Expected / horizon</th></tr></thead><tbody>
+      ${forecastItems.map((x) => `<tr><td>${esc(x.pincode)}</td><td>${esc(x.issue_type)}</td><td>${esc(x.daily_expected)}</td><td>${esc(x.daily_interval_95.join(" – "))}</td><td>${esc(x.horizon_expected)}</td></tr>`).join("")}</tbody></table>`
+      : '<div class="empty-state">Insufficient historical data for a reliable forecast. Each series needs at least 14 daily observations and 10 requests.</div>';
+  }
+
   // ==================== NAVIGATION & EVENTS ====================
 
   function switchTab(tab) {
@@ -672,10 +736,13 @@
     document.getElementById("view-customer").classList.toggle("active", tab === "customer");
     document.getElementById("view-dispatcher").classList.toggle("active", tab === "dispatcher");
     document.getElementById("view-intelligence").classList.toggle("active", tab === "intelligence");
+    document.getElementById("view-analytics").classList.toggle("active", tab === "analytics");
     if (tab === "dispatcher") {
       loadDispatcherData();
     } else if (tab === "customer") {
       loadCustomerRequests();
+    } else if (tab === "analytics") {
+      loadAnalytics();
     }
   }
 
@@ -919,6 +986,10 @@
     document.getElementById("search-form").addEventListener("submit", runIntelligenceSearch);
     document.getElementById("ask-form").addEventListener("submit", askIntelligenceAssistant);
     document.getElementById("btn-ingest-kb").addEventListener("click", ingestIntelligenceKnowledge);
+    document.getElementById("btn-refresh-analytics").addEventListener("click", loadAnalytics);
+    ["analytics-date-from", "analytics-date-to"].forEach((id) => {
+      document.getElementById(id).addEventListener("change", loadAnalytics);
+    });
   }
 
   async function init() {
