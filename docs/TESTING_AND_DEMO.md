@@ -15,6 +15,7 @@ docker compose exec -T postgres createdb -U rsa_user rsa_neon_test
 docker compose exec -T api alembic upgrade head
 docker compose exec -T api python -m compileall -q app scripts tests
 node --check app/frontend/app.js
+node --test tests/frontend_smoke.test.cjs
 docker compose exec -T api python -m unittest discover -s tests -v
 docker compose down --volumes --remove-orphans
 ```
