@@ -48,6 +48,16 @@
         >
           AI Ops Intelligence
         </button>
+        <button
+          type="button"
+          class="tab-btn"
+          role="tab"
+          aria-selected="false"
+          data-tab="analytics"
+          id="tab-analytics"
+        >
+          Demand Analytics
+        </button>
       </nav>
 
       <div class="topbar-actions">
@@ -358,6 +368,28 @@
           <div id="ask-output" aria-live="polite"></div>
         </div>
       </div>
+    </section>
+  
+    <section id="view-analytics" class="workspace" role="tabpanel" aria-labelledby="tab-analytics">
+      <div class="card">
+        <div class="card-header">
+          <div><h2>Demand &amp; Capacity Intelligence</h2><p class="muted">PostgreSQL-backed operational metrics. Forecasts are separated from historical actuals.</p></div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-analytics">Refresh analytics</button>
+        </div>
+        <div class="analytics-filters">
+          <div class="field"><label for="analytics-date-from">From (inclusive)</label><input id="analytics-date-from" type="date" /></div>
+          <div class="field"><label for="analytics-date-to">To (inclusive)</label><input id="analytics-date-to" type="date" /></div>
+        </div>
+        <p id="analytics-as-of" class="muted">Loading operational metrics...</p>
+        <div id="analytics-kpis" class="analytics-kpis"><div class="empty-state">Analytics will appear after the first successful load.</div></div>
+      </div>
+      <div class="analytics-grid">
+        <div class="card"><div class="card-header"><div><h2>Request volume</h2><p class="muted">Daily request creation in the selected period.</p></div></div><div id="analytics-trends" class="analytics-bars"></div></div>
+        <div class="card"><div class="card-header"><div><h2>Issue mix</h2><p class="muted">Counts by recorded service category.</p></div></div><div id="analytics-issues" class="table-wrap"></div></div>
+        <div class="card"><div class="card-header"><div><h2>Pincode demand</h2><p class="muted">Volume, status mix and first-assignment response time.</p></div></div><div id="analytics-pincodes" class="table-wrap"></div></div>
+        <div class="card"><div class="card-header"><div><h2>Partner workload</h2><p class="muted">Current occupancy is not historical utilisation.</p></div></div><div id="analytics-partners" class="table-wrap"></div></div>
+      </div>
+      <div class="card analytics-forecast-card"><div class="card-header"><div><h2>Demand baseline forecast</h2><p class="muted">28-day moving-average baseline by pincode and issue type.</p></div></div><div id="analytics-forecast"></div></div>
     </section>
   </main>
 
