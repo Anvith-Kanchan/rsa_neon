@@ -233,6 +233,24 @@ class RedisRuntime:
                 items.append((str(message_id), dict(fields)))
         return items
 
+    def get_stream_bounds(self) -> dict[str, str] | None:
+        """Return retained stream boundaries for explicit SSE replay-gap detection."""
+        try:
+            info = self._client.xinfo_stream(self.event_stream)
+            first = info.get("first-entry")
+            last = info.get("last-entry")
+            if not first or not last:
+                return None
+            return {"oldest_id": str(first[0]), "newest_id": str(last[0])}
+        except ResponseError as exc:
+            if "no such key" in str(exc).lower():
+                return None
+            logger.debug("Redis stream bounds unavailable: %s", exc)
+            return None
+        except RedisError as exc:
+            logger.debug("Redis stream bounds degraded: %s", exc)
+            return None
+
     def get_stream_stats(self) -> dict[str, Any]:
         if not self.ping():
             return {
