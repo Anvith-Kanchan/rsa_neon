@@ -2,9 +2,9 @@ name: RSA Neon CI
 
 on:
   push:
-    branches: [master, redis-pgvector]
+    branches: [master, redis-pgvector, loging-and-monitoring]
   pull_request:
-    branches: [master]
+    branches: [master, loging-and-monitoring]
   workflow_dispatch:
 
 permissions:
