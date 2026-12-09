@@ -757,6 +757,9 @@
   async function runIntelligenceSearch(evt) {
     evt.preventDefault();
     const output = document.getElementById("search-results");
+    state.selectedIncidentIds = [];
+    document.getElementById("btn-compare-incidents").disabled = true;
+    document.getElementById("incident-comparison").innerHTML = "";
     output.innerHTML = `<p class="muted">Searching the pgvector index...</p>`;
     const filters = {};
     const issueType = document.getElementById("s-issue").value;
