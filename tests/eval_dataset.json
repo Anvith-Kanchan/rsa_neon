@@ -1,0 +1,62 @@
+[
+  {
+    "id": "eval-01",
+    "query": "car in basement parking low height clearance dead 12V battery clicking relay",
+    "filters": {"issue_type": "Battery"},
+    "expected_source_ids": ["SOP-BATTERY-01"]
+  },
+  {
+    "id": "eval-02",
+    "query": "alternator charging voltage below 12.8V engine stalls after removing jumpstart clamps",
+    "filters": {"issue_type": "Battery"},
+    "expected_source_ids": ["SOP-BATTERY-01"]
+  },
+  {
+    "id": "eval-03",
+    "query": "sidewall blowout tear and bent alloy rim spare tyre replacement",
+    "filters": {"issue_type": "Tyre"},
+    "expected_source_ids": ["SOP-TYRE-01"]
+  },
+  {
+    "id": "eval-04",
+    "query": "space saver donut tyre maximum speed limit 80 km/h PSI inflation",
+    "filters": {"issue_type": "Tyre"},
+    "expected_source_ids": ["SOP-TYRE-01"]
+  },
+  {
+    "id": "eval-05",
+    "query": "AWD electric vehicle EV flatbed tow truck mandatory no wheel lift",
+    "filters": {"issue_type": "Towing"},
+    "expected_source_ids": ["SOP-TOWING-01"]
+  },
+  {
+    "id": "eval-06",
+    "query": "underground garage extraction low clearance dolly skate recovery crew",
+    "filters": {"issue_type": "Towing"},
+    "expected_source_ids": ["SOP-TOWING-01"]
+  },
+  {
+    "id": "eval-07",
+    "query": "depleted smart key fob battery mechanical backup key push button start lockout",
+    "filters": {"issue_type": "Lockout"},
+    "expected_source_ids": ["SOP-LOCKOUT-01"]
+  },
+  {
+    "id": "eval-08",
+    "query": "child or pet locked inside vehicle cabin emergency ownership verification",
+    "filters": {"issue_type": "Lockout"},
+    "expected_source_ids": ["SOP-LOCKOUT-01"]
+  },
+  {
+    "id": "eval-09",
+    "query": "vehicle stalled in monsoon waterlogged road deep water hydro-lock do not crank engine",
+    "filters": {},
+    "expected_source_ids": ["TROUBLE-MONSOON-01"]
+  },
+  {
+    "id": "eval-10",
+    "query": "can a customer cancel roadside request after technician is EN_ROUTE partner capacity rules",
+    "filters": {},
+    "expected_source_ids": ["GUIDE-DISPATCH-01"]
+  }
+]

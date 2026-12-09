@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ACKO Roadside Assist — Request &amp; Dispatch Console</title>
+  <title>ACKO Roadside Assistance Neon — Dispatch &amp; Intelligence</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -12,8 +12,8 @@
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">RA</span>
         <div>
-          <h1 class="brand-title">ACKO Roadside Assist</h1>
-          <p class="brand-subtitle">Reliable Breakdown Intake &amp; Operations Dispatch</p>
+          <h1 class="brand-title">ACKO Roadside Assistance Neon</h1>
+          <p class="brand-subtitle">PostgreSQL Dispatch &amp; Audit · Redis Streams · pgvector Intelligence</p>
         </div>
       </div>
 
@@ -38,10 +38,21 @@
         >
           Dispatcher Console
         </button>
+        <button
+          type="button"
+          class="tab-btn"
+          role="tab"
+          aria-selected="false"
+          data-tab="intelligence"
+          id="tab-intelligence"
+        >
+          AI Ops Intelligence
+        </button>
       </nav>
 
       <div class="topbar-actions">
-        <span id="health-pill" class="health-pill" title="Backend &amp; SQLite status">Checking...</span>
+        <span id="health-pill" class="health-pill" title="PostgreSQL and Redis status">Checking...</span>
+        <span id="sse-pill" class="health-pill">SSE: Connecting...</span>
         <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-demo">Reset Demo Data</button>
       </div>
     </div>
@@ -268,6 +279,80 @@
               <tr><td colspan="5" class="empty-cell">Loading service partners...</td></tr>
             </tbody>
           </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== AI OPS INTELLIGENCE ==================== -->
+    <section id="view-intelligence" class="workspace" role="tabpanel" aria-labelledby="tab-intelligence">
+      <div class="grid-two">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Hybrid Semantic Search</h2>
+              <p class="muted">Search operational SOPs and privacy-redacted completed incidents using PostgreSQL and pgvector.</p>
+            </div>
+          </div>
+          <form id="search-form" class="form-grid">
+            <div class="field field-full">
+              <label for="s-query">Search query</label>
+              <input id="s-query" required value="basement parking dead battery clicking relay" />
+            </div>
+            <div class="field">
+              <label for="s-issue">Issue type</label>
+              <select id="s-issue">
+                <option value="">All issues</option>
+                <option value="Battery">Battery</option>
+                <option value="Tyre">Tyre</option>
+                <option value="Towing">Towing</option>
+                <option value="Lockout">Lockout</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="s-source">Source type</label>
+              <select id="s-source">
+                <option value="">All sources</option>
+                <option value="SOP">SOP</option>
+                <option value="TROUBLESHOOTING">Troubleshooting</option>
+                <option value="GUIDELINE">Guideline</option>
+                <option value="INCIDENT">Redacted incident</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="s-pincode">Incident pincode (optional)</label>
+              <input id="s-pincode" maxlength="6" placeholder="560102" />
+            </div>
+            <div class="field form-actions">
+              <button type="submit" class="btn btn-primary">Run Search</button>
+            </div>
+          </form>
+          <div class="form-actions">
+            <button type="button" id="btn-ingest-kb" class="btn btn-secondary">Sync SOPs &amp; Backfill Incidents</button>
+          </div>
+          <div id="search-results" aria-live="polite"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Grounded Dispatcher Assistant</h2>
+              <p class="muted">Get answers grounded in retrieved procedures and redacted incidents, with citations.</p>
+            </div>
+          </div>
+          <form id="ask-form" class="form-grid">
+            <div class="field field-full">
+              <label for="a-question">Operational question</label>
+              <textarea id="a-question" rows="4" required>Vehicle stalled in a waterlogged road and the driver requests a jumpstart. What should the dispatcher do?</textarea>
+            </div>
+            <div class="field field-full">
+              <label for="a-request-id">Active request ID (optional)</label>
+              <input id="a-request-id" placeholder="REQ-..." />
+            </div>
+            <div class="field form-actions">
+              <button type="submit" class="btn btn-primary">Ask Assistant</button>
+            </div>
+          </form>
+          <div id="ask-output" aria-live="polite"></div>
         </div>
       </div>
     </section>

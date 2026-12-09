@@ -62,3 +62,13 @@ class ConflictError(AppError):
 class BusinessRuleError(AppError):
     status_code = 422
     error_code = "BUSINESS_RULE_VIOLATION"
+
+
+class RateLimitError(AppError):
+    status_code = 429
+    error_code = "RATE_LIMIT_EXCEEDED"
+
+
+class ServiceUnavailableError(AppError):
+    status_code = 503
+    error_code = "SERVICE_UNAVAILABLE"

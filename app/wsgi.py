@@ -1,12 +1,15 @@
+"""Production WSGI entrypoint for Gunicorn / uWSGI."""
 from __future__ import annotations
 
 import logging
 
-from app.api.routes import create_app
+from app.api.http_app import create_app
+from app.config import Settings
 
+settings = Settings.from_env()
 logging.basicConfig(
-    level=logging.INFO,
+    level=getattr(logging, settings.log_level, logging.INFO),
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
 
-app = create_app()
+app = create_app(settings=settings, bootstrap_seed=False)

@@ -794,3 +794,36 @@ button:focus-visible {
     padding: 14px;
   }
 }
+
+.intelligence-result {
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-subtle);
+}
+
+.intelligence-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.intelligence-result p {
+  margin: 8px 0 4px;
+}
+
+.intelligence-result small {
+  color: var(--text-light);
+}
+
+.intelligence-answer {
+  margin: 12px 0;
+  padding: 14px;
+  border: 1px solid var(--blue-border);
+  border-radius: var(--radius);
+  background: var(--blue-bg);
+  white-space: pre-wrap;
+}

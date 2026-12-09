@@ -1,0 +1,119 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: rsa-neon-postgres
+    environment:
+      POSTGRES_USER: rsa_user
+      POSTGRES_PASSWORD: rsa_password
+      POSTGRES_DB: rsa_neon
+    ports:
+      - "5432:5432"
+    volumes:
+      - rsa_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rsa_user -d rsa_neon"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  redis:
+    image: redis:7-alpine
+    container_name: rsa-neon-redis
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - rsa_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  migrate:
+    build: .
+    container_name: rsa-neon-migrate
+    environment:
+      DATABASE_URL: postgresql+psycopg://rsa_user:rsa_password@postgres:5432/rsa_neon
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-384}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >
+      sh -c "alembic upgrade head && python -m app.seed"
+    restart: "no"
+
+  api:
+    build: .
+    container_name: rsa-neon-api
+    environment:
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8000
+      DATABASE_URL: postgresql+psycopg://rsa_user:rsa_password@postgres:5432/rsa_neon
+      REDIS_URL: redis://redis:6379/0
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ALLOW_DEMO_RESET: ${ALLOW_DEMO_RESET:-true}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-384}
+      LLM_PROVIDER: ${LLM_PROVIDER:-none}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_API_BASE_URL: ${LLM_API_BASE_URL:-https://api.openai.com/v1}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/v1/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - rsa_hf_cache:/root/.cache/huggingface
+
+  outbox-publisher:
+    build: .
+    container_name: rsa-neon-outbox-publisher
+    environment:
+      DATABASE_URL: postgresql+psycopg://rsa_user:rsa_password@postgres:5432/rsa_neon
+      REDIS_URL: redis://redis:6379/0
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      OUTBOX_POLL_INTERVAL_SECONDS: ${OUTBOX_POLL_INTERVAL_SECONDS:-1.0}
+      OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-50}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    command: ["python", "-m", "app.workers.outbox_publisher"]
+    restart: unless-stopped
+
+  event-worker:
+    build: .
+    container_name: rsa-neon-event-worker
+    environment:
+      DATABASE_URL: postgresql+psycopg://rsa_user:rsa_password@postgres:5432/rsa_neon
+      REDIS_URL: redis://redis:6379/0
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      REDIS_CONSUMER_NAME: worker-docker-1
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-384}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    command: ["python", "-m", "app.workers.event_consumer"]
+    restart: unless-stopped
+    volumes:
+      - rsa_hf_cache:/root/.cache/huggingface
+
+volumes:
+  rsa_pgdata:
+  rsa_redisdata:
+  rsa_hf_cache:

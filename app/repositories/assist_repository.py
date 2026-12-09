@@ -1,222 +1,328 @@
 from __future__ import annotations
 
-import sqlite3
+from datetime import datetime
 from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
 
 from app.domain.models import ACTIVE_PARTNER_STATUSES
 from app.domain.state_machine import allowed_next_statuses
+from app.infrastructure.postgres.connection import to_iso_z
 
 
 class AssistRepository:
-    """SQL repository for policies, service partners, requests, audit history, and idempotency."""
+    """PostgreSQL SQLAlchemy Core repository with explicit row-level and advisory locking."""
 
-    # --- Policies ---
+    def acquire_idempotency_lock(self, conn: Connection, idempotency_key: str) -> None:
+        conn.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": idempotency_key},
+        )
 
-    def list_policies(self, conn: sqlite3.Connection) -> list[dict[str, Any]]:
-        rows = conn.execute(
-            """
-            SELECT policy_id, holder_name, status, has_rsa_coverage, created_at
-            FROM policies
-            ORDER BY policy_id ASC;
-            """
-        ).fetchall()
-        return [self._serialize_policy(row) for row in rows]
-
-    def get_policy(self, conn: sqlite3.Connection, policy_id: str) -> dict[str, Any] | None:
+    def lock_request_for_update(self, conn: Connection, request_id: str) -> dict[str, Any] | None:
         row = conn.execute(
-            """
-            SELECT policy_id, holder_name, status, has_rsa_coverage, created_at
-            FROM policies
-            WHERE policy_id = ?;
-            """,
-            (policy_id,),
-        ).fetchone()
-        return self._serialize_policy(row) if row else None
+            text(
+                """
+                SELECT
+                    request_id, policy_id, vehicle_registration, contact_name,
+                    contact_phone, issue_type, pincode, location_note,
+                    status, assigned_partner_id, version, created_at, updated_at
+                FROM assistance_requests
+                WHERE request_id = :request_id
+                FOR UPDATE
+                """
+            ),
+            {"request_id": request_id},
+        ).mappings().first()
+        return dict(row) if row else None
+
+    def lock_partner_for_update(self, conn: Connection, partner_id: str) -> dict[str, Any] | None:
+        row = conn.execute(
+            text(
+                """
+                SELECT partner_id, name, contact_phone, status, capacity, created_at
+                FROM service_partners
+                WHERE partner_id = :partner_id
+                FOR UPDATE
+                """
+            ),
+            {"partner_id": partner_id},
+        ).mappings().first()
+        if not row:
+            return None
+        return self._hydrate_partner_from_row(conn, dict(row))
+
+    def list_policies(self, conn: Connection) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            text(
+                """
+                SELECT policy_id, holder_name, status, has_rsa_coverage, created_at
+                FROM policies
+                ORDER BY policy_id ASC
+                """
+            )
+        ).mappings().all()
+        return [self._serialize_policy(dict(row)) for row in rows]
+
+    def get_policy(self, conn: Connection, policy_id: str) -> dict[str, Any] | None:
+        row = conn.execute(
+            text(
+                """
+                SELECT policy_id, holder_name, status, has_rsa_coverage, created_at
+                FROM policies
+                WHERE policy_id = :policy_id
+                """
+            ),
+            {"policy_id": policy_id},
+        ).mappings().first()
+        return self._serialize_policy(dict(row)) if row else None
 
     @staticmethod
-    def _serialize_policy(row: sqlite3.Row) -> dict[str, Any]:
+    def _serialize_policy(row: dict[str, Any]) -> dict[str, Any]:
         return {
             "policy_id": row["policy_id"],
             "holder_name": row["holder_name"],
             "status": row["status"],
             "has_rsa_coverage": bool(row["has_rsa_coverage"]),
             "eligible_for_rsa": row["status"] == "ACTIVE" and bool(row["has_rsa_coverage"]),
-            "created_at": row["created_at"],
+            "created_at": to_iso_z(row["created_at"]),
         }
 
-    # --- Service Partners ---
+    def list_partners(self, conn: Connection) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            text(
+                """
+                SELECT
+                    sp.partner_id,
+                    sp.name,
+                    sp.contact_phone,
+                    sp.status,
+                    sp.capacity,
+                    sp.created_at,
+                    COALESCE(
+                        (
+                            SELECT ARRAY_AGG(pp.pincode ORDER BY pp.pincode ASC)
+                            FROM partner_pincodes pp
+                            WHERE pp.partner_id = sp.partner_id
+                        ),
+                        ARRAY[]::varchar[]
+                    ) AS supported_pincodes,
+                    COALESCE(
+                        (
+                            SELECT ARRAY_AGG(ps.service_type ORDER BY ps.service_type ASC)
+                            FROM partner_services ps
+                            WHERE ps.partner_id = sp.partner_id
+                        ),
+                        ARRAY[]::text[]
+                    ) AS supported_services,
+                    (
+                        SELECT COUNT(*)
+                        FROM assistance_requests ar
+                        WHERE ar.assigned_partner_id = sp.partner_id
+                          AND ar.status = ANY(:active_statuses)
+                    ) AS active_assignments
+                FROM service_partners sp
+                ORDER BY sp.partner_id ASC
+                """
+            ),
+            {"active_statuses": list(ACTIVE_PARTNER_STATUSES)},
+        ).mappings().all()
 
-    def list_partners(self, conn: sqlite3.Connection) -> list[dict[str, Any]]:
-        partner_rows = conn.execute(
-            """
-            SELECT partner_id, name, contact_phone, capacity, created_at
-            FROM service_partners
-            ORDER BY partner_id ASC;
-            """
-        ).fetchall()
-        return [self._hydrate_partner(conn, row) for row in partner_rows]
+        partners: list[dict[str, Any]] = []
+        for row in rows:
+            capacity = int(row["capacity"])
+            active = int(row["active_assignments"])
+            partners.append(
+                {
+                    "partner_id": row["partner_id"],
+                    "name": row["name"],
+                    "contact_phone": row["contact_phone"],
+                    "status": row["status"],
+                    "supported_pincodes": list(row["supported_pincodes"] or []),
+                    "supported_services": list(row["supported_services"] or []),
+                    "capacity": capacity,
+                    "active_assignments": active,
+                    "available_capacity": max(0, capacity - active),
+                    "created_at": to_iso_z(row["created_at"]),
+                }
+            )
+        return partners
 
-    def get_partner(self, conn: sqlite3.Connection, partner_id: str) -> dict[str, Any] | None:
+    def get_partner(self, conn: Connection, partner_id: str) -> dict[str, Any] | None:
         row = conn.execute(
-            """
-            SELECT partner_id, name, contact_phone, capacity, created_at
-            FROM service_partners
-            WHERE partner_id = ?;
-            """,
-            (partner_id,),
-        ).fetchone()
-        return self._hydrate_partner(conn, row) if row else None
+            text(
+                """
+                SELECT partner_id, name, contact_phone, status, capacity, created_at
+                FROM service_partners
+                WHERE partner_id = :partner_id
+                """
+            ),
+            {"partner_id": partner_id},
+        ).mappings().first()
+        return self._hydrate_partner_from_row(conn, dict(row)) if row else None
 
-    def count_partner_active_assignments(self, conn: sqlite3.Connection, partner_id: str) -> int:
-        placeholders = ",".join("?" for _ in ACTIVE_PARTNER_STATUSES)
-        row = conn.execute(
-            f"""
-            SELECT COUNT(*) AS cnt
-            FROM assistance_requests
-            WHERE assigned_partner_id = ?
-              AND status IN ({placeholders});
-            """,
-            (partner_id, *ACTIVE_PARTNER_STATUSES),
-        ).fetchone()
-        return int(row["cnt"]) if row else 0
+    def count_partner_active_assignments(self, conn: Connection, partner_id: str) -> int:
+        count = conn.execute(
+            text(
+                """
+                SELECT COUNT(*)
+                FROM assistance_requests
+                WHERE assigned_partner_id = :partner_id
+                  AND status = ANY(:active_statuses)
+                """
+            ),
+            {"partner_id": partner_id, "active_statuses": list(ACTIVE_PARTNER_STATUSES)},
+        ).scalar()
+        return int(count or 0)
 
-    def _hydrate_partner(self, conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    def _hydrate_partner_from_row(self, conn: Connection, row: dict[str, Any]) -> dict[str, Any]:
         pid = row["partner_id"]
-        pincodes = [
-            r["pincode"]
-            for r in conn.execute(
-                "SELECT pincode FROM partner_pincodes WHERE partner_id = ? ORDER BY pincode ASC;",
-                (pid,),
-            ).fetchall()
-        ]
-        services = [
-            r["service_type"]
-            for r in conn.execute(
-                "SELECT service_type FROM partner_services WHERE partner_id = ? ORDER BY service_type ASC;",
-                (pid,),
-            ).fetchall()
-        ]
-        active_assignments = self.count_partner_active_assignments(conn, pid)
+        pincodes = list(
+            conn.execute(
+                text("SELECT pincode FROM partner_pincodes WHERE partner_id = :pid ORDER BY pincode ASC"),
+                {"pid": pid},
+            ).scalars().all()
+        )
+        services = list(
+            conn.execute(
+                text("SELECT service_type FROM partner_services WHERE partner_id = :pid ORDER BY service_type ASC"),
+                {"pid": pid},
+            ).scalars().all()
+        )
+        active = self.count_partner_active_assignments(conn, pid)
         capacity = int(row["capacity"])
-        available_capacity = max(0, capacity - active_assignments)
         return {
             "partner_id": pid,
             "name": row["name"],
             "contact_phone": row["contact_phone"],
+            "status": row.get("status", "ACTIVE"),
             "supported_pincodes": pincodes,
             "supported_services": services,
             "capacity": capacity,
-            "active_assignments": active_assignments,
-            "available_capacity": available_capacity,
-            "created_at": row["created_at"],
+            "active_assignments": active,
+            "available_capacity": max(0, capacity - active),
+            "created_at": to_iso_z(row["created_at"]),
         }
 
-    # --- Idempotency ---
-
-    def get_idempotency_record(
-        self, conn: sqlite3.Connection, idempotency_key: str
-    ) -> dict[str, Any] | None:
+    def get_idempotency_record(self, conn: Connection, idempotency_key: str) -> dict[str, Any] | None:
         row = conn.execute(
-            """
-            SELECT idempotency_key, request_hash, request_id, created_at
-            FROM idempotency_keys
-            WHERE idempotency_key = ?;
-            """,
-            (idempotency_key,),
-        ).fetchone()
-        return dict(row) if row else None
+            text(
+                """
+                SELECT idempotency_key, request_hash, request_id, created_at
+                FROM idempotency_keys
+                WHERE idempotency_key = :key
+                """
+            ),
+            {"key": idempotency_key},
+        ).mappings().first()
+        if not row:
+            return None
+        d = dict(row)
+        d["created_at"] = to_iso_z(d["created_at"])
+        return d
 
     def insert_idempotency_record(
         self,
-        conn: sqlite3.Connection,
+        conn: Connection,
         *,
         idempotency_key: str,
         request_hash: str,
         request_id: str,
-        created_at: str,
+        created_at: datetime,
     ) -> None:
         conn.execute(
-            """
-            INSERT INTO idempotency_keys (idempotency_key, request_hash, request_id, created_at)
-            VALUES (?, ?, ?, ?);
-            """,
-            (idempotency_key, request_hash, request_id, created_at),
+            text(
+                """
+                INSERT INTO idempotency_keys (idempotency_key, request_hash, request_id, created_at)
+                VALUES (:idempotency_key, :request_hash, :request_id, :created_at)
+                """
+            ),
+            {
+                "idempotency_key": idempotency_key,
+                "request_hash": request_hash,
+                "request_id": request_id,
+                "created_at": created_at,
+            },
         )
 
-    # --- Assistance Requests ---
-
-    def insert_request(self, conn: sqlite3.Connection, record: dict[str, Any]) -> None:
+    def insert_request(self, conn: Connection, record: dict[str, Any]) -> None:
         conn.execute(
-            """
-            INSERT INTO assistance_requests (
-                request_id, policy_id, vehicle_registration, contact_name, contact_phone,
-                issue_type, pincode, location_note, status, assigned_partner_id,
-                version, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-            """,
-            (
-                record["request_id"],
-                record["policy_id"],
-                record["vehicle_registration"],
-                record["contact_name"],
-                record["contact_phone"],
-                record["issue_type"],
-                record["pincode"],
-                record["location_note"],
-                record["status"],
-                record["assigned_partner_id"],
-                record["version"],
-                record["created_at"],
-                record["updated_at"],
+            text(
+                """
+                INSERT INTO assistance_requests (
+                    request_id, policy_id, vehicle_registration, contact_name, contact_phone,
+                    issue_type, pincode, location_note, status, assigned_partner_id,
+                    version, created_at, updated_at
+                ) VALUES (
+                    :request_id, :policy_id, :vehicle_registration, :contact_name, :contact_phone,
+                    :issue_type, :pincode, :location_note, :status, :assigned_partner_id,
+                    :version, :created_at, :updated_at
+                )
+                """
             ),
+            record,
         )
 
     def insert_status_history(
         self,
-        conn: sqlite3.Connection,
+        conn: Connection,
         *,
         request_id: str,
         previous_status: str | None,
         new_status: str,
         changed_by: str,
         note: str,
-        changed_at: str,
+        changed_at: datetime,
     ) -> None:
         conn.execute(
-            """
-            INSERT INTO request_status_history (
-                request_id, previous_status, new_status, changed_by, note, changed_at
-            ) VALUES (?, ?, ?, ?, ?, ?);
-            """,
-            (request_id, previous_status, new_status, changed_by, note, changed_at),
+            text(
+                """
+                INSERT INTO request_status_history (
+                    request_id, previous_status, new_status, changed_by, note, changed_at
+                ) VALUES (
+                    :request_id, :previous_status, :new_status, :changed_by, :note, :changed_at
+                )
+                """
+            ),
+            {
+                "request_id": request_id,
+                "previous_status": previous_status,
+                "new_status": new_status,
+                "changed_by": changed_by,
+                "note": note,
+                "changed_at": changed_at,
+            },
         )
 
     def get_request(
-        self, conn: sqlite3.Connection, request_id: str, *, include_history: bool = True
+        self, conn: Connection, request_id: str, *, include_history: bool = True
     ) -> dict[str, Any] | None:
         row = conn.execute(
-            """
-            SELECT
-                r.request_id, r.policy_id, r.vehicle_registration, r.contact_name,
-                r.contact_phone, r.issue_type, r.pincode, r.location_note,
-                r.status, r.assigned_partner_id, r.version, r.created_at, r.updated_at,
-                p.holder_name AS policy_holder_name,
-                sp.name AS partner_name,
-                sp.contact_phone AS partner_contact_phone
-            FROM assistance_requests r
-            JOIN policies p ON p.policy_id = r.policy_id
-            LEFT JOIN service_partners sp ON sp.partner_id = r.assigned_partner_id
-            WHERE r.request_id = ?;
-            """,
-            (request_id,),
-        ).fetchone()
+            text(
+                """
+                SELECT
+                    r.request_id, r.policy_id, r.vehicle_registration, r.contact_name,
+                    r.contact_phone, r.issue_type, r.pincode, r.location_note,
+                    r.status, r.assigned_partner_id, r.version, r.created_at, r.updated_at,
+                    p.holder_name AS policy_holder_name,
+                    sp.name AS partner_name,
+                    sp.contact_phone AS partner_contact_phone
+                FROM assistance_requests r
+                JOIN policies p ON p.policy_id = r.policy_id
+                LEFT JOIN service_partners sp ON sp.partner_id = r.assigned_partner_id
+                WHERE r.request_id = :request_id
+                """
+            ),
+            {"request_id": request_id},
+        ).mappings().first()
         if not row:
             return None
-        return self._serialize_request(conn, row, include_history=include_history)
+        return self._serialize_request(conn, dict(row), include_history=include_history)
 
     def list_requests(
         self,
-        conn: sqlite3.Connection,
+        conn: Connection,
         *,
         policy_id: str | None = None,
         status: str | None = None,
@@ -224,50 +330,63 @@ class AssistRepository:
         issue_type: str | None = None,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
-        params: list[Any] = []
+        params: dict[str, Any] = {}
         if policy_id:
-            clauses.append("r.policy_id = ?")
-            params.append(policy_id)
+            clauses.append("r.policy_id = :policy_id")
+            params["policy_id"] = policy_id
         if status:
-            clauses.append("r.status = ?")
-            params.append(status)
+            clauses.append("r.status = :status")
+            params["status"] = status
         if pincode:
-            clauses.append("r.pincode = ?")
-            params.append(pincode)
+            clauses.append("r.pincode = :pincode")
+            params["pincode"] = pincode
         if issue_type:
-            clauses.append("r.issue_type = ?")
-            params.append(issue_type)
+            clauses.append("r.issue_type = :issue_type")
+            params["issue_type"] = issue_type
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = conn.execute(
-            f"""
-            SELECT
-                r.request_id, r.policy_id, r.vehicle_registration, r.contact_name,
-                r.contact_phone, r.issue_type, r.pincode, r.location_note,
-                r.status, r.assigned_partner_id, r.version, r.created_at, r.updated_at,
-                p.holder_name AS policy_holder_name,
-                sp.name AS partner_name,
-                sp.contact_phone AS partner_contact_phone
-            FROM assistance_requests r
-            JOIN policies p ON p.policy_id = r.policy_id
-            LEFT JOIN service_partners sp ON sp.partner_id = r.assigned_partner_id
-            {where_sql}
-            ORDER BY r.created_at DESC, r.request_id DESC;
-            """,
-            tuple(params),
-        ).fetchall()
-        return [self._serialize_request(conn, row, include_history=False) for row in rows]
+            text(
+                f"""
+                SELECT
+                    r.request_id, r.policy_id, r.vehicle_registration, r.contact_name,
+                    r.contact_phone, r.issue_type, r.pincode, r.location_note,
+                    r.status, r.assigned_partner_id, r.version, r.created_at, r.updated_at,
+                    p.holder_name AS policy_holder_name,
+                    sp.name AS partner_name,
+                    sp.contact_phone AS partner_contact_phone
+                FROM assistance_requests r
+                JOIN policies p ON p.policy_id = r.policy_id
+                LEFT JOIN service_partners sp ON sp.partner_id = r.assigned_partner_id
+                {where_sql}
+                ORDER BY r.created_at DESC, r.request_id DESC
+                """
+            ),
+            params,
+        ).mappings().all()
+        return [self._serialize_request(conn, dict(row), include_history=False) for row in rows]
 
-    def get_status_history(self, conn: sqlite3.Connection, request_id: str) -> list[dict[str, Any]]:
+    def list_completed_request_ids(self, conn: Connection) -> list[str]:
+        return list(
+            conn.execute(
+                text(
+                    "SELECT request_id FROM assistance_requests WHERE status = 'COMPLETED' ORDER BY updated_at DESC"
+                )
+            ).scalars().all()
+        )
+
+    def get_status_history(self, conn: Connection, request_id: str) -> list[dict[str, Any]]:
         rows = conn.execute(
-            """
-            SELECT id, request_id, previous_status, new_status, changed_by, note, changed_at
-            FROM request_status_history
-            WHERE request_id = ?
-            ORDER BY id ASC;
-            """,
-            (request_id,),
-        ).fetchall()
+            text(
+                """
+                SELECT id, request_id, previous_status, new_status, changed_by, note, changed_at
+                FROM request_status_history
+                WHERE request_id = :request_id
+                ORDER BY id ASC
+                """
+            ),
+            {"request_id": request_id},
+        ).mappings().all()
         return [
             {
                 "id": int(r["id"]),
@@ -276,54 +395,58 @@ class AssistRepository:
                 "new_status": r["new_status"],
                 "changed_by": r["changed_by"],
                 "note": r["note"],
-                "changed_at": r["changed_at"],
+                "changed_at": to_iso_z(r["changed_at"]),
             }
             for r in rows
         ]
 
     def assign_partner(
         self,
-        conn: sqlite3.Connection,
+        conn: Connection,
         *,
         request_id: str,
         partner_id: str,
-        updated_at: str,
+        updated_at: datetime,
     ) -> None:
         conn.execute(
-            """
-            UPDATE assistance_requests
-            SET status = 'ASSIGNED',
-                assigned_partner_id = ?,
-                version = version + 1,
-                updated_at = ?
-            WHERE request_id = ?;
-            """,
-            (partner_id, updated_at, request_id),
+            text(
+                """
+                UPDATE assistance_requests
+                SET status = 'ASSIGNED',
+                    assigned_partner_id = :partner_id,
+                    version = version + 1,
+                    updated_at = :updated_at
+                WHERE request_id = :request_id
+                """
+            ),
+            {"partner_id": partner_id, "updated_at": updated_at, "request_id": request_id},
         )
 
     def update_status(
         self,
-        conn: sqlite3.Connection,
+        conn: Connection,
         *,
         request_id: str,
         new_status: str,
-        updated_at: str,
+        updated_at: datetime,
     ) -> None:
         conn.execute(
-            """
-            UPDATE assistance_requests
-            SET status = ?,
-                version = version + 1,
-                updated_at = ?
-            WHERE request_id = ?;
-            """,
-            (new_status, updated_at, request_id),
+            text(
+                """
+                UPDATE assistance_requests
+                SET status = :new_status,
+                    version = version + 1,
+                    updated_at = :updated_at
+                WHERE request_id = :request_id
+                """
+            ),
+            {"new_status": new_status, "updated_at": updated_at, "request_id": request_id},
         )
 
     def _serialize_request(
         self,
-        conn: sqlite3.Connection,
-        row: sqlite3.Row,
+        conn: Connection,
+        row: dict[str, Any],
         *,
         include_history: bool,
     ) -> dict[str, Any]:
@@ -349,8 +472,8 @@ class AssistRepository:
             "assigned_partner": assigned_partner,
             "allowed_transitions": allowed_next_statuses(row["status"]),
             "version": int(row["version"]),
-            "created_at": row["created_at"],
-            "updated_at": row["updated_at"],
+            "created_at": to_iso_z(row["created_at"]),
+            "updated_at": to_iso_z(row["updated_at"]),
         }
         if include_history:
             data["status_history"] = self.get_status_history(conn, row["request_id"])

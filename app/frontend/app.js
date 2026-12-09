@@ -6,6 +6,7 @@
     selectedRequestId: null,
     dispatcherRequests: [],
     partners: [],
+    sse: null,
   };
 
   const LIFECYCLE_STEPS = ["OPEN", "ASSIGNED", "EN_ROUTE", "ARRIVED", "COMPLETED"];
@@ -120,11 +121,13 @@
     const pill = document.getElementById("health-pill");
     try {
       const res = await apiRequest("/api/v1/health");
-      if (res.ok && res.data.status === "ok") {
-        pill.textContent = "API & SQLite Online";
+      if (res.ok && res.data.dependencies?.postgres?.status === "up") {
+        pill.textContent = res.data.dependencies.redis.status === "up"
+          ? "PostgreSQL + Redis Online"
+          : "PostgreSQL Online · Redis Degraded";
         pill.className = "health-pill ok";
       } else {
-        pill.textContent = "Degraded";
+        pill.textContent = "Backend Unavailable";
         pill.className = "health-pill err";
       }
     } catch {
@@ -666,11 +669,132 @@
     });
     document.getElementById("view-customer").classList.toggle("active", tab === "customer");
     document.getElementById("view-dispatcher").classList.toggle("active", tab === "dispatcher");
+    document.getElementById("view-intelligence").classList.toggle("active", tab === "intelligence");
     if (tab === "dispatcher") {
       loadDispatcherData();
-    } else {
+    } else if (tab === "customer") {
       loadCustomerRequests();
     }
+  }
+
+  async function runIntelligenceSearch(evt) {
+    evt.preventDefault();
+    const output = document.getElementById("search-results");
+    output.innerHTML = `<p class="muted">Searching the pgvector index...</p>`;
+    const filters = {};
+    const issueType = document.getElementById("s-issue").value;
+    const sourceType = document.getElementById("s-source").value;
+    const pincode = document.getElementById("s-pincode").value.trim();
+    if (issueType) filters.issue_type = issueType;
+    if (sourceType) filters.source_type = sourceType;
+    if (pincode) filters.pincode = pincode;
+
+    try {
+      const res = await apiRequest("/api/v1/intelligence/search", {
+        method: "POST",
+        body: {
+          query: document.getElementById("s-query").value,
+          filters,
+          limit: 5,
+        },
+      });
+      if (!res.ok) throw new Error(res.data?.error?.message || "Search failed.");
+      const results = res.data.results || [];
+      if (results.length === 0) {
+        output.innerHTML = `<p class="muted">No matching chunks found. Sync SOPs or broaden the filters.</p>`;
+        return;
+      }
+      output.innerHTML = `
+        <p class="muted">${esc(res.data.count)} results in ${esc(res.data.latency_ms)}ms (${esc(res.data.embedding_model)})</p>
+        ${results.map((result) => `
+          <article class="intelligence-result">
+            <div class="intelligence-result-head">
+              <strong>${esc(result.title)}</strong>
+              <span class="badge badge-COMPLETED">${esc(result.source_type)}:${esc(result.source_id)}</span>
+            </div>
+            <p>${esc(result.excerpt)}</p>
+            <small>${esc(result.similarity_note)} · Similarity ${esc(result.similarity)}</small>
+          </article>
+        `).join("")}
+      `;
+    } catch (error) {
+      output.innerHTML = `<p class="result-banner err">${esc(error.message)}</p>`;
+    }
+  }
+
+  async function askIntelligenceAssistant(evt) {
+    evt.preventDefault();
+    const output = document.getElementById("ask-output");
+    output.innerHTML = `<p class="muted">Retrieving grounded evidence...</p>`;
+    try {
+      const requestId = document.getElementById("a-request-id").value.trim();
+      const res = await apiRequest("/api/v1/intelligence/ask", {
+        method: "POST",
+        body: {
+          question: document.getElementById("a-question").value,
+          request_id: requestId || null,
+          limit: 5,
+        },
+      });
+      if (!res.ok) throw new Error(res.data?.error?.message || "Assistant request failed.");
+      output.innerHTML = `
+        <p class="muted">Mode: <strong>${esc(res.data.mode)}</strong> (${esc(res.data.llm_model)}) · ${esc(res.data.latency_ms)}ms</p>
+        <div class="intelligence-answer">${esc(res.data.answer)}</div>
+        ${(res.data.citations || []).map((citation) => `
+          <article class="intelligence-result">
+            <div class="intelligence-result-head">
+              <strong>${esc(citation.citation_tag)} ${esc(citation.title)}</strong>
+              <span class="badge badge-COMPLETED">Similarity ${esc(citation.similarity)}</span>
+            </div>
+            <p>${esc(citation.excerpt)}</p>
+          </article>
+        `).join("")}
+      `;
+    } catch (error) {
+      output.innerHTML = `<p class="result-banner err">${esc(error.message)}</p>`;
+    }
+  }
+
+  async function ingestIntelligenceKnowledge() {
+    try {
+      const res = await apiRequest("/api/v1/intelligence/ingest", { method: "POST", body: {} });
+      if (!res.ok) throw new Error(res.data?.error?.message || "Knowledge sync failed.");
+      showToast(
+        `Synced ${res.data.knowledge_base.processed_files} SOP files and ${res.data.incidents.total_completed} completed incidents.`,
+        "ok"
+      );
+    } catch (error) {
+      showToast(error.message, "err");
+    }
+  }
+
+  function connectSSE() {
+    const pill = document.getElementById("sse-pill");
+    if (state.sse) state.sse.close();
+    const events = new EventSource("/api/v1/events/stream");
+    state.sse = events;
+    events.addEventListener("connected", () => {
+      pill.textContent = "SSE: Live";
+      pill.className = "health-pill ok";
+    });
+    events.addEventListener("degraded", () => {
+      pill.textContent = "SSE: Redis Degraded";
+      pill.className = "health-pill err";
+    });
+    const refresh = () => Promise.all([loadCustomerRequests(), loadDispatcherData()])
+      .catch((error) => showToast(`Live refresh failed: ${error.message}`, "err"));
+    [
+      "REQUEST_CREATED",
+      "PARTNER_ASSIGNED",
+      "REQUEST_EN_ROUTE",
+      "PARTNER_ARRIVED",
+      "REQUEST_COMPLETED",
+      "REQUEST_CANCELLED",
+    ].forEach((eventType) => events.addEventListener(eventType, refresh));
+    events.onerror = () => {
+      pill.textContent = "SSE: Reconnecting...";
+      pill.className = "health-pill err";
+    };
   }
 
   function bindEvents() {
@@ -726,6 +850,10 @@
       document.getElementById("filter-pincode").value = "";
       loadDispatcherData();
     });
+
+    document.getElementById("search-form").addEventListener("submit", runIntelligenceSearch);
+    document.getElementById("ask-form").addEventListener("submit", askIntelligenceAssistant);
+    document.getElementById("btn-ingest-kb").addEventListener("click", ingestIntelligenceKnowledge);
   }
 
   async function init() {
@@ -733,6 +861,7 @@
     bindEvents();
     await checkHealth();
     await Promise.all([loadCustomerRequests(), loadDispatcherData()]);
+    connectSSE();
   }
 
   document.addEventListener("DOMContentLoaded", init);

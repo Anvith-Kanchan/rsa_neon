@@ -1,0 +1,491 @@
+from __future__ import annotations
+
+import json
+import logging
+import mimetypes
+import re
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+from pydantic import ValidationError
+from werkzeug.exceptions import HTTPException
+from werkzeug.routing import Map, Rule
+from werkzeug.wrappers import Request, Response
+
+from app.config import Settings
+from app.database import Database
+from app.domain.errors import AppError, ForbiddenError, RateLimitError, ValidationAppError
+from app.domain.models import (
+    AssignPartnerInput,
+    AssistantAskInput,
+    CancelRequestInput,
+    CreateAssistanceRequestInput,
+    IntelligenceSearchInput,
+    UpdateStatusInput,
+)
+from app.infrastructure.embeddings.provider import EmbeddingProvider, build_embedding_provider
+from app.infrastructure.llm.provider import LLMProvider, build_llm_provider
+from app.infrastructure.redis.client import RedisRuntime
+from app.repositories.outbox_repository import OutboxRepository
+from app.seed import ensure_seed_data, reset_to_seed_data
+from app.services.assist_service import AssistService
+from app.services.intelligence_service import IntelligenceService
+
+logger = logging.getLogger("acko.http")
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+KNOWLEDGE_DIR = Path(__file__).resolve().parent.parent.parent / "knowledge_base"
+_SSE_STREAM_ID_RE = re.compile(r"^(?:\$|[0-9]+-[0-9]+)$")
+
+
+def _format_pydantic_error(exc: ValidationError) -> ValidationAppError:
+    field_errors = []
+    for err in exc.errors():
+        loc = ".".join(str(part) for part in err.get("loc", ()))
+        msg = err.get("msg", "Invalid value")
+        if msg.startswith("Value error, "):
+            msg = msg[len("Value error, ") :]
+        field_errors.append({"field": loc or "body", "message": msg})
+    first_msg = field_errors[0]["message"] if field_errors else "Invalid request payload."
+    return ValidationAppError(
+        first_msg,
+        error_code="VALIDATION_ERROR",
+        details={"fields": field_errors},
+    )
+
+
+class RoadsideAssistWSGIApp:
+    """Werkzeug WSGI application exposing transactional, real-time SSE, and AI intelligence APIs."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings | None = None,
+        db: Database | None = None,
+        redis_runtime: RedisRuntime | None = None,
+        embedding_provider: EmbeddingProvider | None = None,
+        llm_provider: LLMProvider | None = None,
+        bootstrap_seed: bool = False,
+    ) -> None:
+        self.settings = settings or Settings.from_env()
+        self.db = db or Database(
+            self.settings.database_url,
+            pool_size=self.settings.db_pool_size,
+            max_overflow=self.settings.db_max_overflow,
+            pool_timeout=self.settings.db_pool_timeout,
+        )
+        self.redis = redis_runtime or RedisRuntime(
+            self.settings.redis_url,
+            event_stream=self.settings.redis_event_stream,
+            dlq_stream=self.settings.redis_dlq_stream,
+            consumer_group=self.settings.redis_consumer_group,
+            default_cache_ttl_seconds=self.settings.redis_cache_ttl_seconds,
+        )
+        self.embedding_provider = embedding_provider or build_embedding_provider(self.settings)
+        self.llm_provider = llm_provider or build_llm_provider(self.settings)
+        self.outbox_repo = OutboxRepository()
+        self.service = AssistService(
+            self.db,
+            outbox_repo=self.outbox_repo,
+            redis_runtime=self.redis,
+            cache_ttl_seconds=self.settings.redis_cache_ttl_seconds,
+        )
+        self.intelligence = IntelligenceService(
+            self.db,
+            embedding_provider=self.embedding_provider,
+            llm_provider=self.llm_provider,
+            rag_min_similarity=self.settings.rag_min_similarity,
+        )
+
+        if bootstrap_seed:
+            ensure_seed_data(self.db)
+
+        self.url_map = Map(
+            [
+                Rule("/", endpoint="serve_index", methods=["GET"]),
+                Rule("/static/<path:filename>", endpoint="serve_static", methods=["GET"]),
+                Rule("/api/v1/health", endpoint="health", methods=["GET"]),
+                Rule("/api/v1/health/live", endpoint="health_live", methods=["GET"]),
+                Rule("/api/v1/health/ready", endpoint="health_ready", methods=["GET"]),
+                Rule("/api/v1/ops/metrics", endpoint="ops_metrics", methods=["GET"]),
+                Rule("/api/v1/policies", endpoint="list_policies", methods=["GET"]),
+                Rule("/api/v1/policies/<policy_id>", endpoint="get_policy", methods=["GET"]),
+                Rule("/api/v1/partners", endpoint="list_partners", methods=["GET"]),
+                Rule("/api/v1/partners/<partner_id>", endpoint="get_partner", methods=["GET"]),
+                Rule("/api/v1/requests", endpoint="list_requests", methods=["GET"]),
+                Rule("/api/v1/requests", endpoint="create_request", methods=["POST"]),
+                Rule("/api/v1/requests/<request_id>", endpoint="get_request", methods=["GET"]),
+                Rule(
+                    "/api/v1/requests/<request_id>/eligible-partners",
+                    endpoint="eligible_partners",
+                    methods=["GET"],
+                ),
+                Rule("/api/v1/requests/<request_id>/assign", endpoint="assign_partner", methods=["POST"]),
+                Rule("/api/v1/requests/<request_id>/status", endpoint="update_status", methods=["PATCH"]),
+                Rule("/api/v1/requests/<request_id>/cancel", endpoint="cancel_request", methods=["POST"]),
+                Rule("/api/v1/events/stream", endpoint="events_stream", methods=["GET"]),
+                Rule("/api/v1/events/recent", endpoint="events_recent", methods=["GET"]),
+                Rule("/api/v1/intelligence/search", endpoint="intelligence_search", methods=["POST"]),
+                Rule("/api/v1/intelligence/ask", endpoint="intelligence_ask", methods=["POST"]),
+                Rule("/api/v1/intelligence/ingest", endpoint="intelligence_ingest", methods=["POST"]),
+                Rule("/api/v1/admin/reset", endpoint="admin_reset", methods=["POST"]),
+            ]
+        )
+
+    def _json_response(
+        self,
+        payload: dict[str, Any],
+        *,
+        status: int = 200,
+        headers: dict[str, str] | None = None,
+    ) -> Response:
+        resp_headers = {"Cache-Control": "no-store"}
+        if headers:
+            resp_headers.update(headers)
+        return Response(
+            json.dumps(payload, ensure_ascii=False),
+            status=status,
+            mimetype="application/json",
+            headers=resp_headers,
+        )
+
+    def _parse_json_body(self, request: Request, *, allow_empty: bool = False) -> dict[str, Any]:
+        raw = request.get_data(cache=False, as_text=True)
+        if not raw or not raw.strip():
+            if allow_empty:
+                return {}
+            raise ValidationAppError("Request body must be valid JSON.", error_code="INVALID_JSON")
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValidationAppError(
+                f"Malformed JSON request body: {exc.msg}.",
+                error_code="INVALID_JSON",
+            ) from exc
+        if not isinstance(parsed, dict):
+            raise ValidationAppError(
+                "JSON payload must be an object.",
+                error_code="INVALID_JSON",
+            )
+        return parsed
+
+    def _enforce_rate_limit(self, request: Request, bucket_suffix: str) -> None:
+        client_ip = (request.remote_addr or "local").split(",")[0].strip()
+        allowed, remaining, window_s = self.redis.check_rate_limit(
+            bucket=f"{client_ip}:{bucket_suffix}",
+            limit=self.settings.rate_limit_requests_per_minute,
+            window_seconds=60,
+        )
+        if not allowed:
+            raise RateLimitError(
+                "Too many requests. Please retry after the rate-limit window resets.",
+                details={"retry_after_seconds": window_s, "remaining": remaining},
+            )
+
+    def serve_index(self, _request: Request) -> Response:
+        index_path = FRONTEND_DIR / "index.html"
+        if not index_path.is_file():
+            return self._json_response(
+                {"error": {"code": "NOT_FOUND", "message": "Frontend index.html not found."}},
+                status=404,
+            )
+        return Response(index_path.read_bytes(), status=200, mimetype="text/html")
+
+    def serve_static(self, _request: Request, filename: str) -> Response:
+        candidate = (FRONTEND_DIR / filename).resolve()
+        if FRONTEND_DIR.resolve() not in candidate.parents or not candidate.is_file():
+            return self._json_response(
+                {"error": {"code": "NOT_FOUND", "message": "Static asset not found."}},
+                status=404,
+            )
+        mimetype, _ = mimetypes.guess_type(str(candidate))
+        return Response(
+            candidate.read_bytes(),
+            status=200,
+            mimetype=mimetype or "application/octet-stream",
+        )
+
+    def health_live(self, _request: Request) -> Response:
+        return self._json_response({"status": "alive", "service": "acko-roadside-assist-neon"})
+
+    def health_ready(self, _request: Request) -> Response:
+        pg_ok = self.db.ping()
+        pgvector_ok = self.db.has_pgvector() if pg_ok else False
+        redis_ok = self.redis.ping()
+        status_code = 200 if pg_ok else 503
+        overall = "ok" if (pg_ok and redis_ok) else ("degraded" if pg_ok else "unavailable")
+        return self._json_response(
+            {
+                "status": overall,
+                "service": "acko-roadside-assist-neon",
+                "dependencies": {
+                    "postgres": {"status": "up" if pg_ok else "down", "authoritative": True},
+                    "pgvector": {"status": "up" if pgvector_ok else "down"},
+                    "redis": {
+                        "status": "up" if redis_ok else "degraded",
+                        "authoritative": False,
+                        "note": "Non-authoritative cache/stream/SSE layer; core transactional writes stay available via PostgreSQL outbox.",
+                    },
+                },
+            },
+            status=status_code,
+        )
+
+    def health(self, request: Request) -> Response:
+        return self.health_ready(request)
+
+    def ops_metrics(self, _request: Request) -> Response:
+        with self.db.read_connection() as conn:
+            outbox_stats = self.outbox_repo.get_outbox_stats(conn)
+        index_stats = self.intelligence.get_index_stats()
+        stream_stats = self.redis.get_stream_stats()
+        return self._json_response(
+            {
+                "outbox": outbox_stats,
+                "redis_streams": stream_stats,
+                "knowledge_index": index_stats,
+                "embedding_model": self.embedding_provider.model_name,
+                "llm_mode": "llm_rag" if self.llm_provider.is_enabled() else "extractive_grounded",
+            }
+        )
+
+    def list_policies(self, _request: Request) -> Response:
+        policies = self.service.list_policies()
+        return self._json_response({"policies": policies, "count": len(policies)})
+
+    def get_policy(self, _request: Request, policy_id: str) -> Response:
+        return self._json_response({"policy": self.service.get_policy(policy_id)})
+
+    def list_partners(self, _request: Request) -> Response:
+        partners = self.service.list_partners()
+        return self._json_response({"partners": partners, "count": len(partners)})
+
+    def get_partner(self, _request: Request, partner_id: str) -> Response:
+        return self._json_response({"partner": self.service.get_partner(partner_id)})
+
+    def list_requests(self, request: Request) -> Response:
+        items = self.service.list_requests(
+            policy_id=request.args.get("policy_id"),
+            status=request.args.get("status"),
+            pincode=request.args.get("pincode"),
+            issue_type=request.args.get("issue_type"),
+        )
+        return self._json_response({"requests": items, "count": len(items)})
+
+    def create_request(self, request: Request) -> Response:
+        self._enforce_rate_limit(request, "create_request")
+        raw_body = self._parse_json_body(request)
+        try:
+            payload = CreateAssistanceRequestInput.model_validate(raw_body)
+        except ValidationError as exc:
+            raise _format_pydantic_error(exc) from exc
+
+        idempotency_key = request.headers.get("Idempotency-Key")
+        created, replayed = self.service.create_request(payload, idempotency_key=idempotency_key)
+        headers = {"X-Idempotent-Replay": "true" if replayed else "false"}
+        return self._json_response(
+            {"request": created, "idempotent_replay": replayed},
+            status=200 if replayed else 201,
+            headers=headers,
+        )
+
+    def get_request(self, _request: Request, request_id: str) -> Response:
+        return self._json_response({"request": self.service.get_request(request_id)})
+
+    def eligible_partners(self, request: Request, request_id: str) -> Response:
+        include_ineligible = request.args.get("include_ineligible", "false").lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+        result = self.service.find_eligible_partners(
+            request_id,
+            include_ineligible=include_ineligible,
+        )
+        return self._json_response(result)
+
+    def assign_partner(self, request: Request, request_id: str) -> Response:
+        raw_body = self._parse_json_body(request)
+        try:
+            payload = AssignPartnerInput.model_validate(raw_body)
+        except ValidationError as exc:
+            raise _format_pydantic_error(exc) from exc
+        return self._json_response({"request": self.service.assign_partner(request_id, payload)})
+
+    def update_status(self, request: Request, request_id: str) -> Response:
+        raw_body = self._parse_json_body(request)
+        try:
+            payload = UpdateStatusInput.model_validate(raw_body)
+        except ValidationError as exc:
+            raise _format_pydantic_error(exc) from exc
+        return self._json_response({"request": self.service.update_status(request_id, payload)})
+
+    def cancel_request(self, request: Request, request_id: str) -> Response:
+        raw_body = self._parse_json_body(request, allow_empty=True)
+        try:
+            payload = CancelRequestInput.model_validate(raw_body)
+        except ValidationError as exc:
+            raise _format_pydantic_error(exc) from exc
+        return self._json_response({"request": self.service.cancel_request(request_id, payload)})
+
+    def events_recent(self, request: Request) -> Response:
+        limit = min(50, max(1, int(request.args.get("limit", "20"))))
+        with self.db.read_connection() as conn:
+            events = self.outbox_repo.list_recent_events(conn, limit=limit)
+        return self._json_response({"events": events, "count": len(events)})
+
+    def events_stream(self, request: Request) -> Response:
+        raw_last_id = (request.headers.get("Last-Event-ID") or request.args.get("last_id") or "$").strip()
+        last_id = raw_last_id if _SSE_STREAM_ID_RE.match(raw_last_id) else "$"
+        max_events = request.args.get("max_events")
+        max_events_int = int(max_events) if (max_events and max_events.isdigit()) else None
+
+        def event_generator() -> Iterator[str]:
+            nonlocal last_id
+            emitted = 0
+            yield f"event: connected\ndata: {json.dumps({'stream': self.redis.event_stream, 'last_id': last_id})}\n\n"
+            while True:
+                if max_events_int is not None and emitted >= max_events_int:
+                    break
+                if not self.redis.ping():
+                    yield f"event: degraded\ndata: {json.dumps({'message': 'Redis temporarily unavailable; use polling fallback.'})}\n\n"
+                    if max_events_int is not None:
+                        break
+                    time.sleep(3.0)
+                    continue
+                try:
+                    entries = self.redis.read_stream_since(last_id=last_id, count=10, block_ms=5000)
+                except Exception:
+                    yield ": heartbeat\n\n"
+                    if max_events_int is not None:
+                        break
+                    time.sleep(2.0)
+                    continue
+
+                if not entries:
+                    yield ": heartbeat\n\n"
+                    if max_events_int is not None:
+                        break
+                    continue
+
+                for msg_id, fields in entries:
+                    last_id = msg_id
+                    emitted += 1
+                    try:
+                        parsed_payload = json.loads(fields.get("payload") or "{}")
+                    except ValueError:
+                        parsed_payload = {}
+                    frame = {
+                        "stream_id": msg_id,
+                        "event_id": fields.get("event_id"),
+                        "event_type": fields.get("event_type"),
+                        "aggregate_id": fields.get("aggregate_id"),
+                        "payload": parsed_payload,
+                        "created_at": fields.get("created_at"),
+                    }
+                    yield f"id: {msg_id}\nevent: {fields.get('event_type', 'message')}\ndata: {json.dumps(frame)}\n\n"
+
+        return Response(
+            event_generator(),
+            status=200,
+            mimetype="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    def intelligence_search(self, request: Request) -> Response:
+        self._enforce_rate_limit(request, "intelligence")
+        raw_body = self._parse_json_body(request)
+        try:
+            payload = IntelligenceSearchInput.model_validate(raw_body)
+        except ValidationError as exc:
+            raise _format_pydantic_error(exc) from exc
+        result = self.intelligence.search(payload)
+        return self._json_response(result)
+
+    def intelligence_ask(self, request: Request) -> Response:
+        self._enforce_rate_limit(request, "intelligence")
+        raw_body = self._parse_json_body(request)
+        try:
+            payload = AssistantAskInput.model_validate(raw_body)
+        except ValidationError as exc:
+            raise _format_pydantic_error(exc) from exc
+        result = self.intelligence.ask_assistant(payload)
+        return self._json_response(result)
+
+    def intelligence_ingest(self, _request: Request) -> Response:
+        kb_summary = self.intelligence.ingest_knowledge_directory(KNOWLEDGE_DIR)
+        incident_summary = self.intelligence.backfill_completed_incidents()
+        return self._json_response({"knowledge_base": kb_summary, "incidents": incident_summary})
+
+    def admin_reset(self, _request: Request) -> Response:
+        if not self.settings.allow_demo_reset:
+            raise ForbiddenError("Demo reset endpoint is disabled in this environment.")
+        reset_to_seed_data(self.db, clear_knowledge_incidents=True)
+        self.redis.invalidate_partner_cache()
+        return self._json_response({"status": "reset_complete"})
+
+    def dispatch_request(self, request: Request) -> Response:
+        trace_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+        start = time.perf_counter()
+        adapter = self.url_map.bind_to_environ(request.environ)
+        try:
+            endpoint, values = adapter.match()
+            handler: Callable[..., Response] = getattr(self, endpoint)
+            response = handler(request, **values)
+        except AppError as exc:
+            response = self._json_response(exc.to_dict(trace_id=trace_id), status=exc.status_code)
+        except HTTPException as exc:
+            code = "METHOD_NOT_ALLOWED" if exc.code == 405 else "NOT_FOUND"
+            response = self._json_response(
+                {
+                    "error": {"code": code, "message": exc.description or "HTTP error."},
+                    "request_id": trace_id,
+                },
+                status=exc.code or 500,
+            )
+        except Exception as exc:
+            logger.exception("Unhandled exception trace_id=%s err=%s", trace_id, exc)
+            response = self._json_response(
+                {
+                    "error": {
+                        "code": "INTERNAL_ERROR",
+                        "message": "An unexpected server error occurred.",
+                    },
+                    "request_id": trace_id,
+                },
+                status=500,
+            )
+
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        response.headers["X-Request-ID"] = trace_id
+        logger.info("%s %s -> %s (%.1fms) trace_id=%s", request.method, request.path, response.status_code, elapsed_ms, trace_id)
+        return response
+
+    def __call__(self, environ: dict[str, Any], start_response: Callable[..., Any]):
+        request = Request(environ)
+        response = self.dispatch_request(request)
+        return response(environ, start_response)
+
+
+def create_app(
+    *,
+    settings: Settings | None = None,
+    db: Database | None = None,
+    redis_runtime: RedisRuntime | None = None,
+    embedding_provider: EmbeddingProvider | None = None,
+    llm_provider: LLMProvider | None = None,
+    bootstrap_seed: bool = False,
+) -> RoadsideAssistWSGIApp:
+    return RoadsideAssistWSGIApp(
+        settings=settings,
+        db=db,
+        redis_runtime=redis_runtime,
+        embedding_provider=embedding_provider,
+        llm_provider=llm_provider,
+        bootstrap_seed=bootstrap_seed,
+    )

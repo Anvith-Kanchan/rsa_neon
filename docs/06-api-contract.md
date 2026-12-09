@@ -1,0 +1,29 @@
+# 06 — HTTP & SSE API Contract
+
+## Transactional Core Endpoints
+| Method & Path | Description | Status Codes |
+|---|---|---|
+| `GET /api/v1/health/live` | Liveness probe | `200` |
+| `GET /api/v1/health/ready` | Readiness probe (Postgres authoritative, Redis degraded-aware) | `200`, `503` |
+| `GET /api/v1/ops/metrics` | Outbox backlog, Redis stream/DLQ counts, pgvector chunk stats | `200` |
+| `GET /api/v1/policies` | List seeded policies with RSA eligibility flag | `200` |
+| `GET /api/v1/policies/<id>` | Get single policy | `200`, `404` |
+| `GET /api/v1/partners` | List service partners with live active/available capacity | `200` |
+| `GET /api/v1/partners/<id>` | Get single partner | `200`, `404` |
+| `GET /api/v1/requests` | Filter requests by `policy_id`, `status`, `pincode`, `issue_type` | `200` |
+| `POST /api/v1/requests` | Create request (`Idempotency-Key` header supported) | `201`, `200` (replay), `400`, `404`, `409`, `422`, `429` |
+| `GET /api/v1/requests/<id>` | Fetch request with ordered `status_history` | `200`, `404` |
+| `GET /api/v1/requests/<id>/eligible-partners` | Preview partner availability and eligibility; add `include_ineligible=true` for rejection reasons | `200`, `404` |
+| `POST /api/v1/requests/<id>/assign` | Atomically assign eligible partner (`FOR UPDATE` lock) | `200`, `400`, `404`, `409`, `422` |
+| `PATCH /api/v1/requests/<id>/status` | Transition `EN_ROUTE` → `ARRIVED` → `COMPLETED` | `200`, `400`, `404`, `409` |
+| `POST /api/v1/requests/<id>/cancel` | Cancel while `OPEN` or `ASSIGNED` | `200`, `404`, `409` |
+
+## Real-Time Events & AI Intelligence Endpoints
+| Method & Path | Description |
+|---|---|
+| `GET /api/v1/events/stream` | Server-Sent Events stream from `rsa:events:v1` (`Last-Event-ID` resume supported) |
+| `GET /api/v1/events/recent` | Recent outbox events directly from PostgreSQL (polling fallback) |
+| `POST /api/v1/intelligence/search` | Hybrid pgvector semantic search with relational filters |
+| `POST /api/v1/intelligence/ask` | Grounded RAG assistant with inline citations and optional `request_id` context |
+| `POST /api/v1/intelligence/ingest` | Idempotently sync `knowledge_base/*.md` and backfill completed incidents |
+| `POST /api/v1/admin/reset` | Reset demo state (guarded by `ALLOW_DEMO_RESET=true`) |

@@ -13,6 +13,11 @@ class PolicyStatus(str, Enum):
     CANCELLED = "CANCELLED"
 
 
+class PartnerStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    INACTIVE = "INACTIVE"
+
+
 class IssueType(str, Enum):
     BATTERY = "Battery"
     TYRE = "Tyre"
@@ -29,11 +34,27 @@ class RequestStatus(str, Enum):
     CANCELLED = "CANCELLED"
 
 
+class KnowledgeSourceType(str, Enum):
+    INCIDENT = "INCIDENT"
+    SOP = "SOP"
+    TROUBLESHOOTING = "TROUBLESHOOTING"
+    GUIDELINE = "GUIDELINE"
+
+
 ACTIVE_PARTNER_STATUSES: tuple[str, ...] = (
     RequestStatus.ASSIGNED.value,
     RequestStatus.EN_ROUTE.value,
     RequestStatus.ARRIVED.value,
 )
+
+STATUS_TO_EVENT_TYPE: dict[str, str] = {
+    RequestStatus.OPEN.value: "REQUEST_CREATED",
+    RequestStatus.ASSIGNED.value: "PARTNER_ASSIGNED",
+    RequestStatus.EN_ROUTE.value: "REQUEST_EN_ROUTE",
+    RequestStatus.ARRIVED.value: "PARTNER_ARRIVED",
+    RequestStatus.COMPLETED.value: "REQUEST_COMPLETED",
+    RequestStatus.CANCELLED.value: "REQUEST_CANCELLED",
+}
 
 ISSUE_TYPE_LOOKUP: dict[str, IssueType] = {item.value.lower(): item for item in IssueType}
 PINCODE_RE = re.compile(r"^[1-9][0-9]{5}$")
@@ -151,3 +172,75 @@ class CancelRequestInput(BaseModel):
 
     actor: str = Field(default="customer", min_length=2, max_length=64)
     reason: Optional[str] = Field(default="", max_length=240)
+
+
+class IntelligenceSearchFilters(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    issue_type: Optional[IssueType] = None
+    pincode: Optional[str] = None
+    status: Optional[RequestStatus] = None
+    source_type: Optional[KnowledgeSourceType] = None
+    date_from: Optional[str] = None
+    date_to: Optional[str] = None
+
+    @field_validator("issue_type", mode="before")
+    @classmethod
+    def normalize_issue_type(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        if isinstance(value, IssueType):
+            return value
+        if isinstance(value, str):
+            matched = ISSUE_TYPE_LOOKUP.get(value.strip().lower())
+            if matched is not None:
+                return matched
+        allowed = ", ".join(item.value for item in IssueType)
+        raise ValueError(f"Unsupported issue_type filter. Allowed values: {allowed}.")
+
+    @field_validator("pincode", mode="before")
+    @classmethod
+    def validate_pincode(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        if isinstance(value, int):
+            value = str(value)
+        if not isinstance(value, str) or not PINCODE_RE.match(value.strip()):
+            raise ValueError("Pincode filter must be a valid 6-digit Indian postal code.")
+        return value.strip()
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalize_status(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        if isinstance(value, str):
+            return value.strip().upper()
+        return value
+
+    @field_validator("source_type", mode="before")
+    @classmethod
+    def normalize_source_type(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        if isinstance(value, str):
+            return value.strip().upper()
+        return value
+
+
+class IntelligenceSearchInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    query: str = Field(..., min_length=2, max_length=500)
+    filters: IntelligenceSearchFilters = Field(default_factory=IntelligenceSearchFilters)
+    limit: int = Field(default=5, ge=1, le=25)
+    offset: int = Field(default=0, ge=0, le=500)
+
+
+class AssistantAskInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    question: str = Field(..., min_length=3, max_length=800)
+    request_id: Optional[str] = Field(default=None, max_length=32)
+    filters: IntelligenceSearchFilters = Field(default_factory=IntelligenceSearchFilters)
+    limit: int = Field(default=5, ge=1, le=10)
