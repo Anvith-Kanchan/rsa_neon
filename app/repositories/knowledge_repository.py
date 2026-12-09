@@ -139,47 +139,22 @@ class KnowledgeRepository:
         offset: int = 0,
     ) -> list[dict[str, Any]]:
         vec_literal = format_vector_literal(query_embedding)
-        clauses: list[str] = []
         params: dict[str, Any] = {
             "qvec": vec_literal,
             "embedding_model": embedding_model,
+            "source_type": source_type or None,
+            "issue_type": issue_type or None,
+            "pincode": pincode or None,
+            "status": status or None,
+            "date_from": date_from or None,
+            "date_to": date_to or None,
             "limit": limit,
             "offset": offset,
         }
 
-        clauses.append("kc.embedding_model = :embedding_model")
-        if source_type:
-            clauses.append("kc.source_type = :source_type")
-            params["source_type"] = source_type
-
-        if issue_type:
-            clauses.append(
-                "( (kc.source_type = 'INCIDENT' AND ar.issue_type = :issue_type) "
-                "OR (kc.source_type <> 'INCIDENT' AND (kc.metadata->>'issue_type' = :issue_type OR kc.metadata->>'issue_type' = 'ALL')) )"
-            )
-            params["issue_type"] = issue_type
-
-        if pincode:
-            clauses.append("kc.source_type = 'INCIDENT' AND ar.pincode = :pincode")
-            params["pincode"] = pincode
-
-        if status:
-            clauses.append("kc.source_type = 'INCIDENT' AND ar.status = :status")
-            params["status"] = status
-
-        if date_from:
-            clauses.append("COALESCE(ar.updated_at, kc.updated_at) >= CAST(:date_from AS timestamptz)")
-            params["date_from"] = date_from
-
-        if date_to:
-            clauses.append("COALESCE(ar.updated_at, kc.updated_at) <= CAST(:date_to AS timestamptz)")
-            params["date_to"] = date_to
-
-        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-
         rows = conn.execute(
             text(
-                f"""
+                """
                 SELECT
                     kc.id::text AS chunk_id,
                     kc.source_type,
@@ -201,8 +176,33 @@ class KnowledgeRepository:
                 FROM knowledge_chunks kc
                 LEFT JOIN assistance_requests ar
                     ON kc.source_type = 'INCIDENT' AND ar.request_id = kc.source_id
-                {where_sql}
-                ORDER BY kc.embedding <=> CAST(:qvec AS vector) ASC
+                WHERE kc.embedding_model = :embedding_model
+                  AND (:source_type IS NULL OR kc.source_type = :source_type)
+                  AND (
+                    :issue_type IS NULL
+                    OR (
+                      (kc.source_type = 'INCIDENT' AND ar.issue_type = :issue_type)
+                      OR (kc.source_type <> 'INCIDENT' AND
+                          (kc.metadata->>'issue_type' = :issue_type OR kc.metadata->>'issue_type' = 'ALL'))
+                    )
+                  )
+                  AND (
+                    :pincode IS NULL
+                    OR (kc.source_type = 'INCIDENT' AND ar.pincode = :pincode)
+                  )
+                  AND (
+                    :status IS NULL
+                    OR (kc.source_type = 'INCIDENT' AND ar.status = :status)
+                  )
+                  AND (
+                    :date_from IS NULL
+                    OR COALESCE(ar.updated_at, kc.updated_at) >= CAST(:date_from AS timestamptz)
+                  )
+                  AND (
+                    :date_to IS NULL
+                    OR COALESCE(ar.updated_at, kc.updated_at) <= CAST(:date_to AS timestamptz)
+                  )
+                ORDER BY kc.embedding <=> CAST(:qvec AS vector)
                 LIMIT :limit OFFSET :offset
                 """
             ),

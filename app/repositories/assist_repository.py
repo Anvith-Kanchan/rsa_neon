@@ -329,25 +329,15 @@ class AssistRepository:
         pincode: str | None = None,
         issue_type: str | None = None,
     ) -> list[dict[str, Any]]:
-        clauses: list[str] = []
-        params: dict[str, Any] = {}
-        if policy_id:
-            clauses.append("r.policy_id = :policy_id")
-            params["policy_id"] = policy_id
-        if status:
-            clauses.append("r.status = :status")
-            params["status"] = status
-        if pincode:
-            clauses.append("r.pincode = :pincode")
-            params["pincode"] = pincode
-        if issue_type:
-            clauses.append("r.issue_type = :issue_type")
-            params["issue_type"] = issue_type
-
-        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params: dict[str, Any] = {
+            "policy_id": policy_id or None,
+            "status": status or None,
+            "pincode": pincode or None,
+            "issue_type": issue_type or None,
+        }
         rows = conn.execute(
             text(
-                f"""
+                """
                 SELECT
                     r.request_id, r.policy_id, r.vehicle_registration, r.contact_name,
                     r.contact_phone, r.issue_type, r.pincode, r.location_note,
@@ -358,7 +348,10 @@ class AssistRepository:
                 FROM assistance_requests r
                 JOIN policies p ON p.policy_id = r.policy_id
                 LEFT JOIN service_partners sp ON sp.partner_id = r.assigned_partner_id
-                {where_sql}
+                WHERE (:policy_id IS NULL OR r.policy_id = :policy_id)
+                  AND (:status IS NULL OR r.status = :status)
+                  AND (:pincode IS NULL OR r.pincode = :pincode)
+                  AND (:issue_type IS NULL OR r.issue_type = :issue_type)
                 ORDER BY r.created_at DESC, r.request_id DESC
                 """
             ),

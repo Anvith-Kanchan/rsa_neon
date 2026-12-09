@@ -210,7 +210,7 @@ class Settings:
             )
 
         return cls(
-            host=os.getenv("APP_HOST", "0.0.0.0"),
+            host=os.getenv("APP_HOST", "127.0.0.1"),
             port=int(os.getenv("APP_PORT", "8000")),
             database_url=db_url,
             db_pool_size=int(os.getenv("DB_POOL_SIZE", "10")),

@@ -28,6 +28,24 @@ TABLES_IN_ORDER = (
     "request_status_history",
     "idempotency_keys",
 )
+SQLITE_SELECT_BY_TABLE = {
+    "policies": "SELECT * FROM policies",
+    "service_partners": "SELECT * FROM service_partners",
+    "partner_pincodes": "SELECT * FROM partner_pincodes",
+    "partner_services": "SELECT * FROM partner_services",
+    "assistance_requests": "SELECT * FROM assistance_requests",
+    "request_status_history": "SELECT * FROM request_status_history",
+    "idempotency_keys": "SELECT * FROM idempotency_keys",
+}
+DESTINATION_COUNT_SQL_BY_TABLE = {
+    "policies": "SELECT COUNT(*) FROM policies",
+    "service_partners": "SELECT COUNT(*) FROM service_partners",
+    "partner_pincodes": "SELECT COUNT(*) FROM partner_pincodes",
+    "partner_services": "SELECT COUNT(*) FROM partner_services",
+    "assistance_requests": "SELECT COUNT(*) FROM assistance_requests",
+    "request_status_history": "SELECT COUNT(*) FROM request_status_history",
+    "idempotency_keys": "SELECT COUNT(*) FROM idempotency_keys",
+}
 
 
 def parse_sqlite_timestamp(raw: str | None) -> datetime:
@@ -82,7 +100,7 @@ def read_sqlite_snapshot(sqlite_path: Path) -> dict[str, list[dict[str, Any]]]:
             if table not in existing_tables:
                 snapshot[table] = []
                 continue
-            rows = conn.execute(f"SELECT * FROM {table}").fetchall()
+            rows = conn.execute(SQLITE_SELECT_BY_TABLE[table]).fetchall()
             snapshot[table] = [dict(r) for r in rows]
         return snapshot
     finally:
@@ -293,7 +311,7 @@ def migrate_sqlite_to_postgres(
                 )
             )
             for table in TABLES_IN_ORDER:
-                cnt = conn.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar()
+                cnt = conn.execute(text(DESTINATION_COUNT_SQL_BY_TABLE[table])).scalar()
                 report.destination_counts[table] = int(cnt or 0)
     finally:
         db.close()

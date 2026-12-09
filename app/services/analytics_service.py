@@ -48,32 +48,22 @@ class AnalyticsService:
         self.db = db
 
     @staticmethod
-    def _where(
+    def _filter_params(
         *,
         date_from: str | None = None,
         date_to: str | None = None,
         pincode: str | None = None,
         issue_type: str | None = None,
         status: str | None = None,
-    ) -> tuple[str, dict[str, Any]]:
-        clauses = ["1 = 1"]
-        params: dict[str, Any] = {}
-        if date_from:
-            clauses.append("r.created_at >= CAST(:date_from AS date)")
-            params["date_from"] = date_from
-        if date_to:
-            clauses.append("r.created_at < CAST(:date_to AS date) + INTERVAL '1 day'")
-            params["date_to"] = date_to
-        if pincode:
-            clauses.append("r.pincode = :pincode")
-            params["pincode"] = pincode
-        if issue_type:
-            clauses.append("r.issue_type = :issue_type")
-            params["issue_type"] = issue_type
-        if status:
-            clauses.append("r.status = :status")
-            params["status"] = status
-        return " AND ".join(clauses), params
+    ) -> dict[str, Any]:
+        # The SQL predicate is constant. Optional filters are values, never SQL fragments.
+        return {
+            "date_from": date_from or None,
+            "date_to": date_to or None,
+            "pincode": pincode or None,
+            "issue_type": issue_type or None,
+            "status": status or None,
+        }
 
     def overview(self) -> dict[str, Any]:
         query = text(
@@ -127,20 +117,24 @@ class AnalyticsService:
     ) -> dict[str, Any]:
         if granularity not in {"daily", "weekly"}:
             raise ValueError("granularity must be daily or weekly")
-        where, params = self._where(
+        params = self._filter_params(
             date_from=date_from, date_to=date_to, pincode=pincode,
             issue_type=issue_type, status=status,
         )
-        bucket = "day" if granularity == "daily" else "week"
+        params["bucket"] = "day" if granularity == "daily" else "week"
         query = text(
-            f"""
-            SELECT date_trunc('{bucket}', r.created_at) AS period,
+            """
+            SELECT date_trunc(:bucket, r.created_at) AS period,
                    COUNT(*) AS request_count,
                    COUNT(*) FILTER (WHERE r.status = 'COMPLETED') AS completed,
                    COUNT(*) FILTER (WHERE r.status = 'CANCELLED') AS cancelled,
                    COUNT(*) FILTER (WHERE r.status IN ('OPEN','ASSIGNED','EN_ROUTE','ARRIVED')) AS active
             FROM assistance_requests r
-            WHERE {where}
+            WHERE (:date_from IS NULL OR r.created_at >= CAST(:date_from AS date))
+              AND (:date_to IS NULL OR r.created_at < CAST(:date_to AS date) + INTERVAL '1 day')
+              AND (:pincode IS NULL OR r.pincode = :pincode)
+              AND (:issue_type IS NULL OR r.issue_type = :issue_type)
+              AND (:status IS NULL OR r.status = :status)
             GROUP BY period ORDER BY period ASC
             """
         )
@@ -167,13 +161,13 @@ class AnalyticsService:
         date_to: str | None = None, pincode: str | None = None,
         issue_type: str | None = None, status: str | None = None,
     ) -> dict[str, Any]:
-        where, params = self._where(
+        params = self._filter_params(
             date_from=date_from, date_to=date_to, pincode=pincode,
             issue_type=issue_type, status=status,
         )
         params["limit"] = min(100, max(1, limit))
         query = text(
-            f"""
+            """
             SELECT r.pincode, COUNT(*) AS request_count,
               COUNT(*) FILTER (WHERE r.status = 'COMPLETED') AS completed,
               COUNT(*) FILTER (WHERE r.status = 'CANCELLED') AS cancelled,
@@ -190,7 +184,11 @@ class AnalyticsService:
               FROM request_status_history h
               WHERE h.request_id = r.request_id AND h.new_status = 'ASSIGNED'
             ) assigned ON TRUE
-            WHERE {where}
+            WHERE (:date_from IS NULL OR r.created_at >= CAST(:date_from AS date))
+              AND (:date_to IS NULL OR r.created_at < CAST(:date_to AS date) + INTERVAL '1 day')
+              AND (:pincode IS NULL OR r.pincode = :pincode)
+              AND (:issue_type IS NULL OR r.issue_type = :issue_type)
+              AND (:status IS NULL OR r.status = :status)
             GROUP BY r.pincode ORDER BY request_count DESC, r.pincode ASC LIMIT :limit
             """
         )
@@ -224,12 +222,12 @@ class AnalyticsService:
         pincode: str | None = None, issue_type: str | None = None,
         status: str | None = None,
     ) -> dict[str, Any]:
-        where, params = self._where(
+        params = self._filter_params(
             date_from=date_from, date_to=date_to, pincode=pincode,
             issue_type=issue_type, status=status,
         )
         query = text(
-            f"""
+            """
             SELECT r.issue_type, COUNT(*) AS request_count,
               COUNT(*) FILTER (WHERE r.status = 'COMPLETED') AS completed,
               COUNT(*) FILTER (WHERE r.status = 'CANCELLED') AS cancelled,
@@ -240,7 +238,11 @@ class AnalyticsService:
               SELECT MIN(h.changed_at) AS completed_at FROM request_status_history h
               WHERE h.request_id = r.request_id AND h.new_status = 'COMPLETED'
             ) completed ON TRUE
-            WHERE {where}
+            WHERE (:date_from IS NULL OR r.created_at >= CAST(:date_from AS date))
+              AND (:date_to IS NULL OR r.created_at < CAST(:date_to AS date) + INTERVAL '1 day')
+              AND (:pincode IS NULL OR r.pincode = :pincode)
+              AND (:issue_type IS NULL OR r.issue_type = :issue_type)
+              AND (:status IS NULL OR r.status = :status)
             GROUP BY r.issue_type ORDER BY request_count DESC, r.issue_type ASC
             """
         )
@@ -361,27 +363,27 @@ class AnalyticsService:
     ) -> dict[str, Any]:
         if not 1 <= horizon_days <= 28:
             raise ValueError("horizon_days must be between 1 and 28")
-        end_expr = "CAST(:date_to AS date)" if date_to else "CURRENT_DATE"
-        params: dict[str, Any] = {"horizon_days": horizon_days}
-        if date_to:
-            params["date_to"] = date_to
+        params: dict[str, Any] = {"date_to": date_to}
         query = text(
-            f"""
-            WITH days AS (
-              SELECT generate_series(({end_expr} - INTERVAL '28 days')::date,
-                                     ({end_expr} - INTERVAL '1 day')::date,
+            """
+            WITH params AS (
+              SELECT COALESCE(CAST(:date_to AS date), CURRENT_DATE)::date AS end_day
+            ), days AS (
+              SELECT generate_series((p.end_day - INTERVAL '28 days')::date,
+                                     (p.end_day - INTERVAL '1 day')::date,
                                      INTERVAL '1 day')::date AS day
+              FROM params p
             ), dimensions AS (
-              SELECT DISTINCT pincode, issue_type
-              FROM assistance_requests
-              WHERE created_at >= ({end_expr} - INTERVAL '28 days')
-                AND created_at < {end_expr} + INTERVAL '1 day'
+              SELECT DISTINCT r.pincode, r.issue_type
+              FROM assistance_requests r CROSS JOIN params p
+              WHERE r.created_at >= (p.end_day - INTERVAL '28 days')
+                AND r.created_at < p.end_day + INTERVAL '1 day'
             ), actuals AS (
-              SELECT created_at::date AS day, pincode, issue_type, COUNT(*) AS request_count
-              FROM assistance_requests
-              WHERE created_at >= ({end_expr} - INTERVAL '28 days')
-                AND created_at < {end_expr} + INTERVAL '1 day'
-              GROUP BY created_at::date, pincode, issue_type
+              SELECT r.created_at::date AS day, r.pincode, r.issue_type, COUNT(*) AS request_count
+              FROM assistance_requests r CROSS JOIN params p
+              WHERE r.created_at >= (p.end_day - INTERVAL '28 days')
+                AND r.created_at < p.end_day + INTERVAL '1 day'
+              GROUP BY r.created_at::date, r.pincode, r.issue_type
             ), grid AS (
               SELECT days.day, dimensions.pincode, dimensions.issue_type,
                      COALESCE(actuals.request_count, 0) AS request_count
