@@ -135,6 +135,22 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         )
 
 
+    def test_sse_connection_limit_is_bounded_and_released(self) -> None:
+        original_slots = self.app._sse_slots
+        self.app._sse_slots = type(original_slots)(0)
+        try:
+            limited = self.client.get("/api/v1/events/stream")
+            self.assertEqual(limited.status_code, 503)
+            self.assertEqual(limited.headers["Retry-After"], "5")
+            self.assertEqual(limited.get_json()["error"]["code"], "SSE_CAPACITY_EXCEEDED")
+        finally:
+            self.app._sse_slots = original_slots
+
+        response = self.client.get("/api/v1/events/stream?max_events=0")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(self.app._sse_slots.acquire(blocking=False))
+        self.app._sse_slots.release()
+
     def test_analytics_endpoints_are_role_scoped_and_postgres_backed(self) -> None:
         anonymous = Client(self.app)
         self.assertEqual(anonymous.get("/api/v1/analytics/overview").status_code, 401)
