@@ -623,7 +623,7 @@ class RoadsideAssistWSGIApp:
             raise ValidationAppError("date_from must be on or before date_to.")
         if date_from and date_to and (date.fromisoformat(date_to) - date.fromisoformat(date_from)).days > 366:
             raise ValidationAppError("Analytics date range cannot exceed 367 calendar days.")
-        if pincode and not re.fullmatch(r"[1-9]\\d{5}", pincode):
+        if pincode and not re.fullmatch(r"[1-9]\d{5}", pincode):
             raise ValidationAppError("pincode must contain exactly six digits.")
         if issue_type and issue_type not in {"Battery", "Tyre", "Towing", "Lockout"}:
             raise ValidationAppError("issue_type is not supported.")
