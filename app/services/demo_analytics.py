@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import text
 
 from app.database import Database
+from app.seed import ensure_demo_analytics_data
 from app.services.analytics_service import build_daily_forecast
 
 
@@ -16,6 +17,8 @@ class DemoAnalyticsService:
         self.db = db
 
     def dashboard(self) -> dict[str, Any]:
+        # Keep the rolling 180-day sample current after midnight without reseeding existing dates.
+        ensure_demo_analytics_data(self.db)
         today = date.today()
         start, recent_start, forecast_start = today - timedelta(days=179), today - timedelta(days=27), today - timedelta(days=28)
         with self.db.read_connection() as conn:
