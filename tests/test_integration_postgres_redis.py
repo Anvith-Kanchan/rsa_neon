@@ -6,7 +6,10 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timezone
+from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 from pathlib import Path
 
 from sqlalchemy import text
@@ -335,6 +338,85 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         refreshed = self.client.get("/api/v1/analytics/overview")
         self.assertEqual(refreshed.headers["X-Analytics-Cache"], "MISS")
         self.assertEqual(refreshed.get_json()["open_requests"], 1)
+
+    def test_public_health_minimizes_disclosure_and_readiness_is_admin_only(self) -> None:
+        anonymous = Client(self.app)
+        live = anonymous.get("/api/v1/health")
+        self.assertEqual(live.status_code, 200)
+        self.assertEqual(live.get_json()["status"], "alive")
+        self.assertNotIn("dependencies", live.get_json())
+        self.assertNotIn("postgres", live.get_json())
+        self.assertEqual(anonymous.get("/api/v1/health/ready").status_code, 401)
+        self.assertEqual(self._client_for_role("customer").get("/api/v1/health/ready").status_code, 403)
+        self.assertEqual(self.client.get("/api/v1/health/ready").status_code, 200)
+        self.assertEqual(live.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(live.headers["X-Frame-Options"], "DENY")
+        self.assertEqual(live.headers["Cross-Origin-Opener-Policy"], "same-origin")
+        self.assertIn("base-uri 'none'", live.headers["Content-Security-Policy"])
+        self.assertIn("frame-ancestors 'none'", live.headers["Content-Security-Policy"])
+
+    def test_session_capabilities_are_role_scoped(self) -> None:
+        admin = self.client.get("/api/v1/session")
+        dispatcher = self._client_for_role("dispatcher").get("/api/v1/session")
+        customer = self._client_for_role("customer").get("/api/v1/session")
+        self.assertEqual(admin.status_code, 200)
+        self.assertEqual(set(admin.get_json()["workspaces"]), {"customer", "dispatcher", "intelligence", "analytics"})
+        self.assertEqual(dispatcher.status_code, 200)
+        self.assertEqual(set(dispatcher.get_json()["workspaces"]), {"dispatcher", "intelligence", "analytics"})
+        self.assertEqual(customer.status_code, 200)
+        self.assertEqual(customer.get_json()["workspaces"], ["customer"])
+        self.assertEqual(customer.get_json()["policy_id"], "RSA-101")
+        self.assertFalse(customer.get_json()["demo_reset_enabled"])
+        self.assertFalse(customer.get_json()["demo_tools_enabled"])
+
+    def test_customer_object_level_authorization_blocks_foreign_policy_request_ids(self) -> None:
+        own = self._create_sample()
+        self.assertEqual(own.status_code, 201)
+        foreign_id = "REQ-FOREIGN-POLICY-01"
+        now = datetime.now(timezone.utc)
+        with self.db.write_transaction() as conn:
+            conn.execute(text("""
+                INSERT INTO assistance_requests (
+                    request_id,policy_id,vehicle_registration,contact_name,contact_phone,
+                    issue_type,pincode,location_note,status,assigned_partner_id,version,created_at,updated_at
+                ) VALUES (
+                    :request_id,'BASIC-202','KA-01-AB-9999','Foreign Customer','+919999999999',
+                    'Battery','560102','private test record','OPEN',NULL,1,:created_at,:updated_at
+                )
+            """), {"request_id": foreign_id, "created_at": now, "updated_at": now})
+        customer = self._client_for_role("customer")
+        own_id = own.get_json()["request"]["request_id"]
+        self.assertEqual(customer.get(f"/api/v1/requests/{own_id}").status_code, 200)
+        self.assertEqual(customer.get(f"/api/v1/requests/{foreign_id}").status_code, 403)
+        self.assertEqual(customer.get(f"/api/v1/requests/{foreign_id}/history").status_code, 403)
+        self.assertEqual(customer.post(f"/api/v1/requests/{foreign_id}/cancel", json={}).status_code, 403)
+        self.assertEqual(customer.get("/api/v1/requests?policy_id=BASIC-202").status_code, 403)
+
+    def test_json_mutations_reject_non_json_content_type(self) -> None:
+        response = self.client.post(
+            "/api/v1/intelligence/compare",
+            data='{"incident_ids":[]}',
+            content_type="text/plain",
+        )
+        self.assertEqual(response.status_code, 415)
+        self.assertEqual(response.get_json()["error"]["code"], "UNSUPPORTED_MEDIA_TYPE")
+
+    def test_production_api_fails_closed_when_redis_rate_limiter_is_down(self) -> None:
+        production_settings = replace(self.settings, environment="production")
+        production_app = create_app(
+            settings=production_settings,
+            db=self.db,
+            redis_runtime=self.redis,
+            embedding_provider=self.embedder,
+            llm_provider=self.llm,
+        )
+        with patch.object(self.redis, "check_rate_limit", side_effect=__import__("redis").exceptions.ConnectionError("redis down")):
+            response = Client(production_app).get(
+                "/api/v1/partners",
+                headers={"Authorization": f"Bearer {self.settings.api_tokens[0]['token']}"},
+            )
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.get_json()["error"]["code"], "RATE_LIMITER_UNAVAILABLE")
 
     def test_authentication_policy_scope_security_headers_and_legacy_history(self) -> None:
         anonymous = Client(self.app)
