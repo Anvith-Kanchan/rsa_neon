@@ -31,7 +31,10 @@ services:
       retries: 15
 
   migrate:
-    build: .
+    build:
+      context: .
+      args:
+        REQUIREMENTS_FILE: ${REQUIREMENTS_FILE:-requirements.txt}
     container_name: rsa-neon-migrate
     environment:
       DATABASE_URL: postgresql+psycopg://rsa_user:rsa_password@postgres:5432/rsa_neon
@@ -46,7 +49,10 @@ services:
     restart: "no"
 
   api:
-    build: .
+    build:
+      context: .
+      args:
+        REQUIREMENTS_FILE: ${REQUIREMENTS_FILE:-requirements.txt}
     container_name: rsa-neon-api
     environment:
       APP_HOST: 0.0.0.0
@@ -83,7 +89,10 @@ services:
       - rsa_hf_cache:/home/appuser/.cache/huggingface
 
   outbox-publisher:
-    build: .
+    build:
+      context: .
+      args:
+        REQUIREMENTS_FILE: ${REQUIREMENTS_FILE:-requirements.txt}
     container_name: rsa-neon-outbox-publisher
     environment:
       DATABASE_URL: postgresql+psycopg://rsa_user:rsa_password@postgres:5432/rsa_neon
@@ -102,7 +111,10 @@ services:
     restart: unless-stopped
 
   event-worker:
-    build: .
+    build:
+      context: .
+      args:
+        REQUIREMENTS_FILE: ${REQUIREMENTS_FILE:-requirements.txt}
     container_name: rsa-neon-event-worker
     environment:
       DATABASE_URL: postgresql+psycopg://rsa_user:rsa_password@postgres:5432/rsa_neon

@@ -13,8 +13,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt /app/requirements.txt
-RUN pip install --upgrade pip && pip install -r /app/requirements.txt
+ARG REQUIREMENTS_FILE=requirements.txt
+COPY requirements*.txt /app/
+RUN pip install --upgrade pip && pip install -r "/app/${REQUIREMENTS_FILE}"
 
 RUN useradd --create-home --uid 10001 appuser
 COPY --chown=appuser:appuser . /app
