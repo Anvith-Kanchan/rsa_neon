@@ -587,10 +587,7 @@ class RoadsideAssistWSGIApp:
         if not raw_limit.isdigit():
             raise ValidationAppError("limit must be a positive integer.")
         return self._json_response(
-            self.analytics.demand_pincodes(limit=int(raw_limit), **{
-                key: value for key, value in filters.items()
-                if key != "pincode"
-            })
+            self.analytics.demand_pincodes(limit=int(raw_limit), **filters)
         )
 
     def analytics_issues(self, request: Request) -> Response:
