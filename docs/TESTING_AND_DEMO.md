@@ -33,8 +33,9 @@ docker compose exec -T postgres createdb -U rsa_user rsa_neon_test
 docker compose exec -T api alembic upgrade head
 docker compose exec -T api python -m compileall -q app scripts tests
 node --check app/frontend/app.js
+node --test tests/frontend_smoke.test.cjs
 docker compose exec -T api python -m unittest discover -s tests -v
 docker compose down --volumes --remove-orphans
 ```
 
-The integration suite uses deterministic hash embeddings and a null LLM provider; external credentials are not required. Run the live application with normal `.env` settings to exercise configured embedding/LLM providers. Forecasts require sufficient historical data and correctly remain unavailable for a small seeded dataset.
+The integration suite uses deterministic hash embeddings and a null LLM provider; external credentials are not required. The synthetic analytics dashboard is seeded automatically with a separate 180-day dataset and never creates fake customer requests. Use the Dataset selector to switch between synthetic demo and live PostgreSQL data. The Windows CI job runs Python compilation, frontend syntax/smoke tests, and Python unit tests without Docker Desktop; the full PostgreSQL/Redis integration suite remains covered by the Linux Compose job.

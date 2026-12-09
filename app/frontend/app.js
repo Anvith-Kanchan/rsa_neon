@@ -663,73 +663,43 @@
   }
 
   async function loadAnalytics() {
-    const ids = ["analytics-kpis", "analytics-trends", "analytics-issues", "analytics-pincodes", "analytics-partners", "analytics-coverage", "analytics-forecast"];
-    const targets = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
-    targets["analytics-kpis"].innerHTML = '<div class="empty-state">Loading PostgreSQL metrics...</div>';
-    const params = new URLSearchParams();
-    const dateFrom = document.getElementById("analytics-date-from").value;
-    const dateTo = document.getElementById("analytics-date-to").value;
-    if (dateFrom) params.set("date_from", dateFrom);
-    if (dateTo) params.set("date_to", dateTo);
-    const query = params.toString() ? `?${params.toString()}` : "";
-    const [overview, trends, issues, pincodes, partners, coverage, forecast] = await Promise.all([
-      apiRequest("/api/v1/analytics/overview"),
-      apiRequest(`/api/v1/analytics/demand/trends${query}`),
-      apiRequest(`/api/v1/analytics/demand/issues${query}`),
-      apiRequest(`/api/v1/analytics/demand/pincodes${query}`),
-      apiRequest("/api/v1/analytics/partners/workload"),
-      apiRequest("/api/v1/analytics/coverage"),
-      apiRequest(`/api/v1/analytics/forecast${dateTo ? `?date_to=${encodeURIComponent(dateTo)}` : ""}`),
-    ]);
-    const failed = [overview, trends, issues, pincodes, partners, coverage, forecast].find((item) => !item.ok);
-    if (failed) {
-      const message = failed.data?.error?.message || "Unable to load analytics. Check your dispatcher/admin token and API health.";
-      ids.forEach((id) => { targets[id].innerHTML = `<div class="empty-state">${esc(message)}</div>`; });
-      return;
+    const ids=["analytics-kpis","analytics-trends","analytics-issues","analytics-pincodes","analytics-partners","analytics-coverage","analytics-forecast"];
+    const targets=Object.fromEntries(ids.map(id=>[id,document.getElementById(id)]));
+    targets["analytics-kpis"].innerHTML='<div class="empty-state">Loading analytics...</div>';
+    const mode=document.getElementById("analytics-data-mode")?.value||"demo";
+    const params=new URLSearchParams(),from=document.getElementById("analytics-date-from").value,to=document.getElementById("analytics-date-to").value;
+    if(mode==="live"&&from)params.set("date_from",from);if(mode==="live"&&to)params.set("date_to",to);
+    const query=params.toString()?`?${params}`:"";
+    let overview,trends,issues,pincodes,partners,coverage,forecast;
+    if(mode==="demo"){
+      const res=await apiRequest("/api/v1/analytics/demo");
+      if(!res.ok){const msg=res.data?.error?.message||"Unable to load synthetic analytics.";ids.forEach(id=>targets[id].innerHTML=`<div class="empty-state">${esc(msg)}</div>`);return;}
+      const d=res.data;overview={ok:true,data:d.overview};trends={ok:true,data:d.trends};issues={ok:true,data:d.issues};pincodes={ok:true,data:d.pincodes};partners={ok:true,data:d.partners};coverage={ok:true,data:d.coverage};forecast={ok:true,data:d.forecast};
+      document.getElementById("analytics-as-of").textContent=`${d.data_label} · ${d.window_days}-day generated dataset · Refreshed ${formatTime(d.generated_at)}`;
+    }else{
+      [overview,trends,issues,pincodes,partners,coverage,forecast]=await Promise.all([
+        apiRequest("/api/v1/analytics/overview"),apiRequest(`/api/v1/analytics/demand/trends${query}`),
+        apiRequest(`/api/v1/analytics/demand/issues${query}`),apiRequest(`/api/v1/analytics/demand/pincodes${query}`),
+        apiRequest("/api/v1/analytics/partners/workload"),apiRequest("/api/v1/analytics/coverage"),
+        apiRequest(`/api/v1/analytics/forecast${to?`?date_to=${encodeURIComponent(to)}`:""}`)]);
+      const failed=[overview,trends,issues,pincodes,partners,coverage,forecast].find(x=>!x.ok);
+      if(failed){const msg=failed.data?.error?.message||"Unable to load live analytics. Check your dispatcher/admin token and API health.";ids.forEach(id=>targets[id].innerHTML=`<div class="empty-state">${esc(msg)}</div>`);return;}
+      document.getElementById("analytics-as-of").textContent=`LIVE OPERATIONAL DATA · PostgreSQL · Snapshot: ${formatTime(overview.data.as_of)}`;
     }
-    const o = overview.data;
-    document.getElementById("analytics-as-of").textContent = `Source: PostgreSQL · Snapshot: ${formatTime(o.as_of)} · Filtered tables use the selected date range.`;
-    const kpis = [
-      ["Requests today", o.requests_today], ["Requests this week", o.requests_this_week],
-      ["Completed", o.completed_requests], ["Currently open", o.open_requests],
-      ["Average completion", o.average_completion_seconds == null ? "Not available" : `${Math.round(o.average_completion_seconds / 60)} min`],
-      ["Peak pincode", o.peak_demand_pincode ? `${o.peak_demand_pincode.pincode} · ${o.peak_demand_pincode.request_count}` : "No data"],
-    ];
-    targets["analytics-kpis"].innerHTML = kpis.map(([label, value]) => `<div class="analytics-kpi"><span class="muted">${esc(label)}</span><strong>${esc(value ?? 0)}</strong></div>`).join("");
-    const trendItems = trends.data.items || [];
-    if (!trendItems.length) targets["analytics-trends"].innerHTML = '<div class="empty-state">No requests exist in this date range.</div>';
-    else {
-      const max = Math.max(1, ...trendItems.map((item) => item.request_count));
-      targets["analytics-trends"].innerHTML = trendItems.map((item) => `
-        <div class="analytics-bar-row"><span class="analytics-bar-label">${esc(new Date(item.period).toLocaleDateString(undefined, { month: "short", day: "numeric" }))}</span>
-        <span class="analytics-bar-track"><span class="analytics-bar-fill" style="width:${Math.max(1, item.request_count / max * 100)}%"></span></span><strong>${esc(item.request_count)}</strong></div>`).join("");
-    }
-    const issueItems = issues.data.items || [];
-    targets["analytics-issues"].innerHTML = issueItems.length ? `
-      <table class="data-table analytics-table"><thead><tr><th>Issue</th><th>Requests</th><th>Completed</th><th>Cancelled</th></tr></thead><tbody>
-      ${issueItems.map((x) => `<tr><td>${esc(x.issue_type)}</td><td>${esc(x.request_count)}</td><td>${esc(x.completed)}</td><td>${esc(x.cancelled)}</td></tr>`).join("")}</tbody></table>`
-      : '<div class="empty-state">No issue-category data for this period.</div>';
-    const pinItems = pincodes.data.items || [];
-    targets["analytics-pincodes"].innerHTML = pinItems.length ? `
-      <table class="data-table analytics-table"><thead><tr><th>Pincode</th><th>Total</th><th>Done</th><th>Open</th><th>Cancelled</th><th>Avg response</th></tr></thead><tbody>
-      ${pinItems.map((x) => `<tr><td>${esc(x.pincode)}</td><td>${esc(x.request_count)}</td><td>${esc(x.completed)}</td><td>${esc(x.open)}</td><td>${esc(x.cancelled)}</td><td>${x.average_response_seconds == null ? "—" : `${Math.round(x.average_response_seconds / 60)} min`}</td></tr>`).join("")}</tbody></table>`
-      : '<div class="empty-state">No pincode demand recorded for this period.</div>';
-    const partnerItems = partners.data.items || [];
-    targets["analytics-partners"].innerHTML = partnerItems.length ? `
-      <table class="data-table analytics-table"><thead><tr><th>Partner</th><th>Coverage</th><th>Active</th><th>Available</th><th>Current use</th></tr></thead><tbody>
-      ${partnerItems.map((x) => `<tr><td><strong>${esc(x.partner_id)}</strong><div class="muted">${esc(x.name)}</div></td><td>${esc((x.supported_pincodes || []).join(", "))}</td><td>${esc(x.active_assignments)} / ${esc(x.capacity)}</td><td>${esc(x.available_capacity)}</td><td>${esc(x.current_utilisation_percent)}%</td></tr>`).join("")}</tbody></table>`
-      : '<div class="empty-state">No service partners are configured.</div>';
-    const coverageItems = coverage.data.items || [];
-    targets["analytics-coverage"].innerHTML = coverageItems.length ? `
-      <table class="data-table analytics-table"><thead><tr><th>Pincode</th><th>Issue</th><th>Requests (28d)</th><th>Eligible partners now</th><th>Coverage</th></tr></thead><tbody>
-      ${coverageItems.map((x) => `<tr><td>${esc(x.pincode)}</td><td>${esc(x.issue_type)}</td><td>${esc(x.requests_last_28_days)}</td><td>${esc(x.eligible_partner_count)}</td><td>${esc(x.coverage_status.replaceAll("_", " "))}</td></tr>`).join("")}</tbody></table>`
-      : '<div class="empty-state">No historical demand in the last 28 days to compare with partner coverage.</div>';
-    const forecastItems = (forecast.data.items || []).filter((x) => x.status === "forecast");
-    targets["analytics-forecast"].innerHTML = forecastItems.length ? `
-      <p class="muted">${esc(forecast.data.method)} · ${esc(forecast.data.horizon_days)}-day horizon. Only series meeting the minimum history threshold are forecast.</p>
-      <table class="data-table analytics-table"><thead><tr><th>Pincode</th><th>Issue</th><th>Expected / day</th><th>95% daily interval</th><th>Expected / horizon</th></tr></thead><tbody>
-      ${forecastItems.map((x) => `<tr><td>${esc(x.pincode)}</td><td>${esc(x.issue_type)}</td><td>${esc(x.daily_expected)}</td><td>${esc(x.daily_interval_95.join(" – "))}</td><td>${esc(x.horizon_expected)}</td></tr>`).join("")}</tbody></table>`
-      : '<div class="empty-state">Insufficient historical data for a reliable forecast. Each series needs at least 14 daily observations and 10 requests.</div>';
+    const o=overview.data,kpis=[["Requests today",o.requests_today],["Requests this week",o.requests_this_week],["Completed (history)",o.completed_requests],["Currently open",o.open_requests],["Average completion",o.average_completion_seconds==null?"Not available":`${Math.round(o.average_completion_seconds/60)} min`],["Peak pincode",o.peak_demand_pincode?`${o.peak_demand_pincode.pincode} · ${o.peak_demand_pincode.request_count}`:"No data"]];
+    targets["analytics-kpis"].innerHTML=kpis.map(([l,v])=>`<div class="analytics-kpi"><span class="muted">${esc(l)}</span><strong>${esc(v??0)}</strong></div>`).join("");
+    const trend=trends.data.items||[],max=Math.max(1,...trend.map(x=>x.request_count));
+    targets["analytics-trends"].innerHTML=trend.length?trend.map(x=>`<div class="analytics-bar-row"><span class="analytics-bar-label">${esc(new Date(x.period).toLocaleDateString(undefined,{month:"short",day:"numeric"}))}</span><span class="analytics-bar-track"><span class="analytics-bar-fill" style="width:${Math.max(1,x.request_count/max*100)}%"></span></span><strong>${esc(x.request_count)}</strong></div>`).join(""):'<div class="empty-state">No requests exist in this date range.</div>';
+    const issue=issues.data.items||[];
+    targets["analytics-issues"].innerHTML=issue.length?`<table class="data-table analytics-table"><thead><tr><th>Issue</th><th>Requests</th><th>Completed</th><th>Cancelled</th></tr></thead><tbody>${issue.map(x=>`<tr><td>${esc(x.issue_type)}</td><td>${esc(x.request_count)}</td><td>${esc(x.completed)}</td><td>${esc(x.cancelled)}</td></tr>`).join("")}</tbody></table>`:'<div class="empty-state">No issue-category data for this period.</div>';
+    const pin=pincodes.data.items||[];
+    targets["analytics-pincodes"].innerHTML=pin.length?`<table class="data-table analytics-table"><thead><tr><th>Pincode</th><th>Total</th><th>Done</th><th>Open</th><th>Cancelled</th><th>Avg response</th></tr></thead><tbody>${pin.map(x=>`<tr><td>${esc(x.pincode)}</td><td>${esc(x.request_count)}</td><td>${esc(x.completed)}</td><td>${esc(x.open)}</td><td>${esc(x.cancelled)}</td><td>${x.average_response_seconds==null?"—":`${Math.round(x.average_response_seconds/60)} min`}</td></tr>`).join("")}</tbody></table>`:'<div class="empty-state">No pincode demand recorded.</div>';
+    const partner=partners.data.items||[];
+    targets["analytics-partners"].innerHTML=partner.length?`<table class="data-table analytics-table"><thead><tr><th>Partner</th><th>Coverage</th><th>Current use</th><th>Historical avg (28d)</th></tr></thead><tbody>${partner.map(x=>`<tr><td><strong>${esc(x.partner_id)}</strong><div class="muted">${esc(x.name)}</div></td><td>${esc((x.supported_pincodes||[]).join(", "))}</td><td>${esc(x.active_assignments)} / ${esc(x.capacity)} · ${esc(x.current_utilisation_percent)}%</td><td>${x.historical_utilisation_percent==null?"Not available":`${esc(x.historical_utilisation_percent)}% ${mode==="demo"?"(synthetic)":""}`}</td></tr>`).join("")}</tbody></table>`:'<div class="empty-state">No service partners are configured.</div>';
+    const cover=coverage.data.items||[];
+    targets["analytics-coverage"].innerHTML=cover.length?`<table class="data-table analytics-table"><thead><tr><th>Pincode</th><th>Issue</th><th>Requests (28d)</th><th>Eligible partners now</th><th>Coverage</th></tr></thead><tbody>${cover.map(x=>`<tr><td>${esc(x.pincode)}</td><td>${esc(x.issue_type)}</td><td>${esc(x.requests_last_28_days)}</td><td>${esc(x.eligible_partner_count)}</td><td>${esc(x.coverage_status.replaceAll("_"," "))}</td></tr>`).join("")}</tbody></table>`:'<div class="empty-state">No historical demand in this period.</div>';
+    const forecasts=(forecast.data.items||[]).filter(x=>x.status==="forecast");
+    targets["analytics-forecast"].innerHTML=forecasts.length?`<p class="muted">${esc(forecast.data.method)} · ${esc(forecast.data.horizon_days)}-day horizon. ${mode==="demo"?"Uses synthetic observations.":"Statistical baseline, not a trained predictive model."}</p><table class="data-table analytics-table"><thead><tr><th>Pincode</th><th>Issue</th><th>Expected / day</th><th>95% daily interval</th><th>Expected / horizon</th></tr></thead><tbody>${forecasts.map(x=>`<tr><td>${esc(x.pincode)}</td><td>${esc(x.issue_type)}</td><td>${esc(x.daily_expected)}</td><td>${esc(x.daily_interval_95.join(" – "))}</td><td>${esc(x.horizon_expected)}</td></tr>`).join("")}</tbody></table>`:'<div class="empty-state">Insufficient history for a reliable baseline.</div>';
   }
 
   // ==================== NAVIGATION & EVENTS ====================
@@ -1150,6 +1120,7 @@
     document.getElementById("btn-ingest-kb").addEventListener("click", ingestIntelligenceKnowledge);
     document.getElementById("btn-compare-incidents").addEventListener("click", compareSelectedIncidents);
     document.getElementById("btn-refresh-analytics").addEventListener("click", loadAnalytics);
+  document.getElementById("analytics-data-mode")?.addEventListener("change", loadAnalytics);
     ["analytics-date-from", "analytics-date-to"].forEach((id) => {
       document.getElementById(id).addEventListener("change", loadAnalytics);
     });

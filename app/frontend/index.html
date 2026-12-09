@@ -378,10 +378,11 @@
     <section id="view-analytics" class="workspace" role="tabpanel" aria-labelledby="tab-analytics">
       <div class="card">
         <div class="card-header">
-          <div><h2>Demand &amp; Capacity Intelligence</h2><p class="muted">PostgreSQL-backed operational metrics. Forecasts are separated from historical actuals.</p></div>
+          <div><h2>Demand &amp; Capacity Intelligence</h2><p class="muted">Switch between isolated synthetic demonstration history and live PostgreSQL operational records.</p></div>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-analytics">Refresh analytics</button>
         </div>
         <div class="analytics-filters">
+          <div class="field"><label for="analytics-data-mode">Dataset</label><select id="analytics-data-mode"><option value="demo">Synthetic demo (180 days)</option><option value="live">Live PostgreSQL operations</option></select></div>
           <div class="field"><label for="analytics-date-from">From (inclusive)</label><input id="analytics-date-from" type="date" /></div>
           <div class="field"><label for="analytics-date-to">To (inclusive)</label><input id="analytics-date-to" type="date" /></div>
         </div>
@@ -392,7 +393,7 @@
         <div class="card"><div class="card-header"><div><h2>Request volume</h2><p class="muted">Daily request creation in the selected period.</p></div></div><div id="analytics-trends" class="analytics-bars"></div></div>
         <div class="card"><div class="card-header"><div><h2>Issue mix</h2><p class="muted">Counts by recorded service category.</p></div></div><div id="analytics-issues" class="table-wrap"></div></div>
         <div class="card"><div class="card-header"><div><h2>Pincode demand</h2><p class="muted">Volume, status mix and first-assignment response time.</p></div></div><div id="analytics-pincodes" class="table-wrap"></div></div>
-        <div class="card"><div class="card-header"><div><h2>Partner workload</h2><p class="muted">Current occupancy is not historical utilisation.</p></div></div><div id="analytics-partners" class="table-wrap"></div></div>
+        <div class="card"><div class="card-header"><div><h2>Partner workload</h2><p class="muted">Current occupancy is live; historical averages are labelled synthetic in demo mode.</p></div></div><div id="analytics-partners" class="table-wrap"></div></div>
         <div class="card"><div class="card-header"><div><h2>Demand versus coverage</h2><p class="muted">Historical requests compared with currently eligible partner capacity.</p></div></div><div id="analytics-coverage" class="table-wrap"></div></div>
       </div>
       <div class="card analytics-forecast-card"><div class="card-header"><div><h2>Demand baseline forecast</h2><p class="muted">28-day moving-average baseline by pincode and issue type.</p></div></div><div id="analytics-forecast"></div></div>

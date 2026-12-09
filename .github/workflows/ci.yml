@@ -114,3 +114,29 @@ jobs:
       - name: Stop stack
         if: always()
         run: docker compose down --volumes --remove-orphans
+
+  windows-compatibility:
+    name: Windows Python + Node compatibility
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install CI dependencies
+        run: python -m pip install -r requirements-ci.txt
+      - name: Compile Python modules
+        run: python -m compileall -q app scripts tests
+      - name: Validate frontend JavaScript
+        run: node --check app/frontend/app.js
+      - name: Run frontend smoke tests
+        run: node --test tests/frontend_smoke.test.cjs
+      - name: Run Python unit tests (integration tests skip without PostgreSQL/Redis)
+        run: python -m unittest discover -s tests -v

@@ -1,6 +1,11 @@
 # Demand Analytics
 
-The Demand Analytics workspace is a read-only operational view backed by PostgreSQL. PostgreSQL remains the durable source of truth; Redis counters are not used to produce historical figures.
+The Demand Analytics workspace has two explicit datasets:
+
+- **Live operations:** read-only aggregates over real PostgreSQL dispatch records. PostgreSQL is authoritative.
+- **Synthetic demo:** 180 days of deterministic generated aggregates in dedicated `analytics_demo_*` tables. These rows never enter customer requests, dispatch queues, incident search, or live operational metrics. Every demo response is labelled synthetic.
+
+Redis is an optional short-lived cache for aggregate API responses. Cache keys use a generation counter and are invalidated after request lifecycle writes. Cache misses, Redis errors, or Redis outages fall back to PostgreSQL; Redis is never authoritative.
 
 ## Endpoints
 
@@ -26,6 +31,14 @@ All endpoints require an admin or dispatcher Bearer token. Query filters are val
 ## Coverage comparison
 
 The 28-day demand/coverage comparison groups historical requests by pincode and service type. Current eligible partner count requires an active partner, matching pincode and service coverage, and free capacity based on authoritative active request records. It is a snapshot, not an assignment guarantee; the transactional assignment endpoint remains authoritative.
+
+## Historical partner utilisation
+
+Live historical utilisation is unavailable until assignment intervals are recorded by the production dispatch workflow. The synthetic dashboard uses generated daily average utilisation snapshots and labels them as synthetic; these values must not be interpreted as evidence of real fleet performance. Current occupancy continues to come from live active request records.
+
+## Synthetic dataset
+
+The deterministic generator creates 180 days across four Bengaluru pincodes, four service categories, and three partner profiles (2,880 demand rows plus 540 partner-day snapshots). It includes weekday effects, slow seasonal variation, completion/cancellation splits, response/completion duration estimates, and utilisation variation. Seeding is idempotent and fills only missing days.
 
 ## Forecast methodology and limits
 
