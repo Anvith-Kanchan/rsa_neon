@@ -88,6 +88,9 @@ jobs:
       - name: Compile Python modules
         run: docker compose exec -T api python -m compileall -q app scripts tests
 
+      - name: Validate frontend JavaScript syntax
+        run: node --check app/frontend/app.js
+
       - name: Run full unit and PostgreSQL/Redis integration suite
         run: docker compose exec -T api python -m unittest discover -s tests -v
 
