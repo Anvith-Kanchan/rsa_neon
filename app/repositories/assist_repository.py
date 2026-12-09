@@ -348,10 +348,10 @@ class AssistRepository:
                 FROM assistance_requests r
                 JOIN policies p ON p.policy_id = r.policy_id
                 LEFT JOIN service_partners sp ON sp.partner_id = r.assigned_partner_id
-                WHERE (:policy_id IS NULL OR r.policy_id = :policy_id)
-                  AND (:status IS NULL OR r.status = :status)
-                  AND (:pincode IS NULL OR r.pincode = :pincode)
-                  AND (:issue_type IS NULL OR r.issue_type = :issue_type)
+                WHERE (CAST(:policy_id AS text) IS NULL OR r.policy_id = :policy_id)
+                  AND (CAST(:status AS text) IS NULL OR r.status = :status)
+                  AND (CAST(:pincode AS varchar(6)) IS NULL OR r.pincode = :pincode)
+                  AND (CAST(:issue_type AS text) IS NULL OR r.issue_type = :issue_type)
                 ORDER BY r.created_at DESC, r.request_id DESC
                 """
             ),

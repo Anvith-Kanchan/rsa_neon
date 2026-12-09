@@ -130,11 +130,11 @@ class AnalyticsService:
                    COUNT(*) FILTER (WHERE r.status = 'CANCELLED') AS cancelled,
                    COUNT(*) FILTER (WHERE r.status IN ('OPEN','ASSIGNED','EN_ROUTE','ARRIVED')) AS active
             FROM assistance_requests r
-            WHERE (:date_from IS NULL OR r.created_at >= CAST(:date_from AS date))
-              AND (:date_to IS NULL OR r.created_at < CAST(:date_to AS date) + INTERVAL '1 day')
-              AND (:pincode IS NULL OR r.pincode = :pincode)
-              AND (:issue_type IS NULL OR r.issue_type = :issue_type)
-              AND (:status IS NULL OR r.status = :status)
+            WHERE (CAST(:date_from AS date) IS NULL OR r.created_at >= CAST(:date_from AS date))
+              AND (CAST(:date_to AS date) IS NULL OR r.created_at < CAST(:date_to AS date) + INTERVAL '1 day')
+              AND (CAST(:pincode AS varchar(6)) IS NULL OR r.pincode = :pincode)
+              AND (CAST(:issue_type AS text) IS NULL OR r.issue_type = :issue_type)
+              AND (CAST(:status AS text) IS NULL OR r.status = :status)
             GROUP BY period ORDER BY period ASC
             """
         )
@@ -184,11 +184,11 @@ class AnalyticsService:
               FROM request_status_history h
               WHERE h.request_id = r.request_id AND h.new_status = 'ASSIGNED'
             ) assigned ON TRUE
-            WHERE (:date_from IS NULL OR r.created_at >= CAST(:date_from AS date))
-              AND (:date_to IS NULL OR r.created_at < CAST(:date_to AS date) + INTERVAL '1 day')
-              AND (:pincode IS NULL OR r.pincode = :pincode)
-              AND (:issue_type IS NULL OR r.issue_type = :issue_type)
-              AND (:status IS NULL OR r.status = :status)
+            WHERE (CAST(:date_from AS date) IS NULL OR r.created_at >= CAST(:date_from AS date))
+              AND (CAST(:date_to AS date) IS NULL OR r.created_at < CAST(:date_to AS date) + INTERVAL '1 day')
+              AND (CAST(:pincode AS varchar(6)) IS NULL OR r.pincode = :pincode)
+              AND (CAST(:issue_type AS text) IS NULL OR r.issue_type = :issue_type)
+              AND (CAST(:status AS text) IS NULL OR r.status = :status)
             GROUP BY r.pincode ORDER BY request_count DESC, r.pincode ASC LIMIT :limit
             """
         )
@@ -238,11 +238,11 @@ class AnalyticsService:
               SELECT MIN(h.changed_at) AS completed_at FROM request_status_history h
               WHERE h.request_id = r.request_id AND h.new_status = 'COMPLETED'
             ) completed ON TRUE
-            WHERE (:date_from IS NULL OR r.created_at >= CAST(:date_from AS date))
-              AND (:date_to IS NULL OR r.created_at < CAST(:date_to AS date) + INTERVAL '1 day')
-              AND (:pincode IS NULL OR r.pincode = :pincode)
-              AND (:issue_type IS NULL OR r.issue_type = :issue_type)
-              AND (:status IS NULL OR r.status = :status)
+            WHERE (CAST(:date_from AS date) IS NULL OR r.created_at >= CAST(:date_from AS date))
+              AND (CAST(:date_to AS date) IS NULL OR r.created_at < CAST(:date_to AS date) + INTERVAL '1 day')
+              AND (CAST(:pincode AS varchar(6)) IS NULL OR r.pincode = :pincode)
+              AND (CAST(:issue_type AS text) IS NULL OR r.issue_type = :issue_type)
+              AND (CAST(:status AS text) IS NULL OR r.status = :status)
             GROUP BY r.issue_type ORDER BY request_count DESC, r.issue_type ASC
             """
         )

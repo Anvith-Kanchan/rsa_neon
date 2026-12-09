@@ -177,9 +177,9 @@ class KnowledgeRepository:
                 LEFT JOIN assistance_requests ar
                     ON kc.source_type = 'INCIDENT' AND ar.request_id = kc.source_id
                 WHERE kc.embedding_model = :embedding_model
-                  AND (:source_type IS NULL OR kc.source_type = :source_type)
+                  AND (CAST(:source_type AS text) IS NULL OR kc.source_type = :source_type)
                   AND (
-                    :issue_type IS NULL
+                    CAST(:issue_type AS text) IS NULL
                     OR (
                       (kc.source_type = 'INCIDENT' AND ar.issue_type = :issue_type)
                       OR (kc.source_type <> 'INCIDENT' AND
@@ -187,19 +187,19 @@ class KnowledgeRepository:
                     )
                   )
                   AND (
-                    :pincode IS NULL
+                    CAST(:pincode AS varchar(6)) IS NULL
                     OR (kc.source_type = 'INCIDENT' AND ar.pincode = :pincode)
                   )
                   AND (
-                    :status IS NULL
+                    CAST(:status AS text) IS NULL
                     OR (kc.source_type = 'INCIDENT' AND ar.status = :status)
                   )
                   AND (
-                    :date_from IS NULL
+                    CAST(:date_from AS timestamptz) IS NULL
                     OR COALESCE(ar.updated_at, kc.updated_at) >= CAST(:date_from AS timestamptz)
                   )
                   AND (
-                    :date_to IS NULL
+                    CAST(:date_to AS timestamptz) IS NULL
                     OR COALESCE(ar.updated_at, kc.updated_at) <= CAST(:date_to AS timestamptz)
                   )
                 ORDER BY kc.embedding <=> CAST(:qvec AS vector)
