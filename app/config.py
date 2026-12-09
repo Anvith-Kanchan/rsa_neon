@@ -146,6 +146,6 @@ class Settings:
             allow_demo_reset=allow_reset,
             auth_enabled=auth_enabled,
             api_tokens=tuple(api_tokens),
-            embedding_model_revision=os.getenv("EMBEDDING_MODEL_REVISION", "main"),
+            embedding_model_revision=os.getenv("EMBEDDING_MODEL_REVISION", "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"),
             log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
         )

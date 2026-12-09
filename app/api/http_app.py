@@ -356,7 +356,11 @@ class RoadsideAssistWSGIApp:
         if principal.role == "customer":
             self._enforce_policy_scope(request, policy_id=payload.policy_id)
         idempotency_key = request.headers.get("Idempotency-Key")
-        created, replayed = self.service.create_request(payload, idempotency_key=idempotency_key)
+        created, replayed = self.service.create_request(
+            payload,
+            idempotency_key=idempotency_key,
+            actor=f"{principal.role}:{principal.subject}",
+        )
         headers = {"X-Idempotent-Replay": "true" if replayed else "false"}
         return self._json_response(
             {"request": created, "idempotent_replay": replayed},

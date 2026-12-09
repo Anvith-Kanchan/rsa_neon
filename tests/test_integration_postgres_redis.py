@@ -136,6 +136,21 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         self.assertEqual(history.status_code, 200)
         self.assertEqual(history.get_json()["count"], 1)
 
+        customer_payload = {
+            "policy_id": "RSA-101",
+            "vehicle_registration": "KA-01-AB-1234",
+            "contact_name": "Aarav Sharma",
+            "contact_phone": "+91-9876543210",
+            "issue_type": "Battery",
+            "pincode": "560102",
+        }
+        customer_created = customer.post("/api/v1/requests", json=customer_payload)
+        self.assertEqual(customer_created.status_code, 201)
+        customer_request_id = customer_created.get_json()["request"]["request_id"]
+        customer_history = customer.get(f"/api/v1/requests/{customer_request_id}/history").get_json()["history"]
+        customer_subject = next(item["subject"] for item in self.settings.api_tokens if item["role"] == "customer")
+        self.assertEqual(customer_history[0]["changed_by"], f"customer:{customer_subject}")
+
         wrong_policy = customer.get("/api/v1/requests?policy_id=BASIC-202")
         self.assertEqual(wrong_policy.status_code, 403)
         wrong_create = customer.post(

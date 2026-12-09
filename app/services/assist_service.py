@@ -238,6 +238,7 @@ class AssistService:
         payload: CreateAssistanceRequestInput,
         *,
         idempotency_key: str | None = None,
+        actor: str = "customer",
     ) -> tuple[dict[str, Any], bool]:
         cleaned_key = self._validate_idempotency_key(idempotency_key)
         request_hash = _compute_payload_hash(payload.canonical_payload())
@@ -308,7 +309,7 @@ class AssistService:
                 request_id=request_id,
                 previous_status=None,
                 new_status=RequestStatus.OPEN.value,
-                changed_by=f"customer:{payload.contact_name}",
+                changed_by=actor,
                 note="Roadside assistance request created after policy RSA eligibility check.",
                 changed_at=now,
             )

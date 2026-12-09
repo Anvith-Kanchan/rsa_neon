@@ -27,3 +27,8 @@ WITH (m = 16, ef_construction = 64);
 The vector schema is fixed to 384 dimensions in the initial immutable migration. The stored `embedding_model` value includes the provider/model/revision identity and retrieval filters to that identity. A model or revision change requires re-ingestion/re-embedding before the new vector space is queried.
 
 Migration `20261209_0002` creates an HNSW index using `vector_cosine_ops` (`m=16`, `ef_construction=64`). Run `python scripts/benchmark_pgvector.py --samples 30 --k 5 --ef-search 80` on representative data to compare exact search latency, HNSW latency, and mean recall@k. Small datasets may be faster with exact scans; do not claim an HNSW speedup from tiny demo data.
+
+
+## Pinned default embedding model
+
+The default local model is `sentence-transformers/all-MiniLM-L6-v2`, pinned to Hugging Face repository revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`. The model card describes this model as a 384-dimensional sentence embedding model. See [the model repository](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2). The revision is included in the stored embedding identity; change it only with a controlled full re-embedding operation.
