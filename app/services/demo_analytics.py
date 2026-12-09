@@ -58,9 +58,10 @@ class DemoAnalyticsService:
         pins: dict[str, dict[str, Any]] = {}
         combos: dict[tuple[str,str], int] = {}
         series: dict[tuple[str,str], dict[date,int]] = {}
-        for r in recent:
+        for r in rows:
             daily = totals.setdefault(r["day"], {"request_count":0,"completed":0,"cancelled":0,"active":0})
             for k in daily: daily[k] += int(r[k])
+        for r in recent:
             issue = issues.setdefault(r["issue_type"], {"request_count":0,"completed":0,"cancelled":0,"completion_sum":0.0})
             issue["request_count"] += int(r["request_count"]); issue["completed"] += int(r["completed"]); issue["cancelled"] += int(r["cancelled"])
             issue["completion_sum"] += float(r["average_completion_seconds"]) * int(r["completed"])
