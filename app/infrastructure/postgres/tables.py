@@ -185,7 +185,8 @@ analytics_demo_partner_daily = sa.Table(
     sa.CheckConstraint("utilisation_percent >= 0 AND utilisation_percent <= 100"),
 )
 
-#  from proposing accidental drops or duplicate indexes.
+# Match every explicit index in the Alembic revisions. Keeping these in target_metadata
+# prevents autogenerate from proposing accidental drops or duplicate indexes.
 sa.Index("idx_analytics_demo_daily_pincode_issue_day", analytics_demo_daily.c.pincode, analytics_demo_daily.c.issue_type, analytics_demo_daily.c.day)
 sa.Index("idx_partner_pincodes_pincode", partner_pincodes.c.pincode, partner_pincodes.c.partner_id)
 sa.Index("idx_partner_services_type", partner_services.c.service_type, partner_services.c.partner_id)
@@ -214,18 +215,6 @@ sa.Index(
     postgresql_using="hnsw",
     postgresql_ops={"embedding": "vector_cosine_ops"},
     postgresql_with={"m": 16, "ef_construction": 64},
-)
-"),
-    sa.CheckConstraint("issue_type IN ('Battery','Tyre','Towing','Lockout')"),
-)
-analytics_demo_partner_daily = sa.Table(
-    "analytics_demo_partner_daily", metadata,
-    sa.Column("day", sa.Date(), primary_key=True), sa.Column("partner_id", sa.Text(), primary_key=True),
-    sa.Column("partner_name", sa.Text(), nullable=False), sa.Column("capacity", sa.Integer(), nullable=False),
-    sa.Column("active_assignments", sa.Integer(), nullable=False), sa.Column("attributed_requests", sa.Integer(), nullable=False),
-    sa.Column("completed_requests", sa.Integer(), nullable=False), sa.Column("utilisation_percent", sa.Numeric(5,2), nullable=False),
-    sa.CheckConstraint("capacity >= 1 AND active_assignments >= 0 AND attributed_requests >= 0 AND completed_requests >= 0"),
-    sa.CheckConstraint("utilisation_percent >= 0 AND utilisation_percent <= 100"),
 )
 
 # Match every explicit index in the Alembic revisions. Keeping these in target_metadata
