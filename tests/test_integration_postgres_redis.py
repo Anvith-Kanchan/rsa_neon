@@ -162,7 +162,12 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         self.app._sse_slots.release()
 
     def test_sse_slow_clients_hold_bounded_slots_and_disconnects_release_them(self) -> None:
-        early = self.client.get("/api/v1/events/stream", buffered=False)
+        from werkzeug.wrappers import Request
+
+        def open_stream():
+            return self.app.events_stream(Request.from_values(path="/api/v1/events/stream"))
+
+        early = open_stream()
         self.assertEqual(early.status_code, 200)
         early.close()
         self.assertTrue(self.app._sse_slots.acquire(blocking=False))
@@ -171,15 +176,15 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         open_responses = []
         try:
             for _ in range(12):
-                response = self.client.get("/api/v1/events/stream", buffered=False)
+                response = open_stream()
                 self.assertEqual(response.status_code, 200)
                 next(iter(response.response))
                 open_responses.append(response)
-            overloaded = self.client.get("/api/v1/events/stream", buffered=False)
+            overloaded = open_stream()
             self.assertEqual(overloaded.status_code, 503)
             self.assertEqual(overloaded.headers["Retry-After"], "5")
             open_responses[0].close()
-            recovered = self.client.get("/api/v1/events/stream", buffered=False)
+            recovered = open_stream()
             self.assertEqual(recovered.status_code, 200)
             recovered.close()
         finally:
