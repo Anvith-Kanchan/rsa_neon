@@ -452,9 +452,23 @@ class RoadsideAssistWSGIApp:
             events = self.outbox_repo.list_recent_events(conn, limit=limit)
         return self._json_response({"events": events, "count": len(events)})
 
+    @staticmethod
+    def _stream_id_before(left: str, right: str) -> bool:
+        try:
+            left_parts = tuple(int(part) for part in left.split("-", 1))
+            right_parts = tuple(int(part) for part in right.split("-", 1))
+            return left_parts < right_parts
+        except (TypeError, ValueError):
+            return False
+
     def _iter_sse_events(self, last_id: str, max_events_int: int | None) -> Iterator[str]:
         emitted = 0
         yield f"event: connected\\ndata: {json.dumps({'stream': self.redis.event_stream, 'last_id': last_id})}\\n\\n"
+        if last_id != "$":
+            bounds = self.redis.get_stream_bounds()
+            oldest_id = bounds.get("oldest_id") if bounds else None
+            if oldest_id and self._stream_id_before(last_id, oldest_id):
+                yield f"event: replay_gap\\ndata: {json.dumps({'requested_after': last_id, 'oldest_available_id': oldest_id, 'message': 'Some older events have expired from Redis retention. Refresh canonical state from PostgreSQL.'})}\\n\\n"
         while True:
             if max_events_int is not None and emitted >= max_events_int:
                 break
