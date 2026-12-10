@@ -4,7 +4,7 @@ on:
   push:
     branches: [loging-and-monitoring, final-production]
   pull_request:
-    branches: [final-production]
+    branches: [loging-and-monitoring, final-production]
   schedule:
     - cron: "35 2 * * 1"
 

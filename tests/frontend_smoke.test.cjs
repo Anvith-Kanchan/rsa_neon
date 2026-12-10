@@ -91,7 +91,7 @@ test("workspace navigation follows the compact floating capsule reference", () =
   }
   const css = fs.readFileSync(path.join(root, "app/frontend/styles.css"), "utf8");
   assert.match(css, /border-radius: 999px/);
-  assert.match(css, /backdrop-filter: blur\\(16px\\)/);
-  assert.match(css, /workspace-tabs \\.tab-btn\\.active/);
-  assert.match(css, /@media \\(max-width: 760px\\)/);
+  assert.match(css, /backdrop-filter: blur\(16px\)/);
+  assert.match(css, /workspace-tabs \.tab-btn\.active/);
+  assert.match(css, /@media \(max-width: 760px\)/);
 });
