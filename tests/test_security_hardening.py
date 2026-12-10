@@ -88,6 +88,48 @@ class ProductionConfigurationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "TRUSTED_PROXY_HOPS"):
                 Settings.from_env()
 
+    def test_non_api_production_components_do_not_require_api_token_registry(self) -> None:
+        raw = "rsa_" + "u" * 64
+        registry = {"tokens": [{
+            "token_id": "token-admin-05",
+            "token_hash": hashlib.sha256(raw.encode()).hexdigest(),
+            "role": "admin",
+            "subject": "rsa-admin",
+            "expires_at": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
+        }]}
+        for component in ("migrate", "outbox", "event-worker"):
+            env = production_env(registry)
+            env["APP_COMPONENT"] = component
+            env.pop("API_TOKENS_JSON")
+            if component == "migrate":
+                env.pop("REDIS_URL")
+            with self.subTest(component=component), patch.dict(os.environ, env, clear=True):
+                settings = Settings.from_env()
+            self.assertEqual(settings.component, component)
+            self.assertEqual(settings.api_tokens, ())
+
+    def test_production_rejects_unknown_component(self) -> None:
+        env = production_env({"tokens": []})
+        env["APP_COMPONENT"] = "background-root"
+        with patch.dict(os.environ, env, clear=True):
+            with self.assertRaisesRegex(ValueError, "APP_COMPONENT"):
+                Settings.from_env()
+
+    def test_production_rejects_disabled_auth_failure_limit(self) -> None:
+        raw = "rsa_" + "v" * 64
+        registry = {"tokens": [{
+            "token_id": "token-admin-06",
+            "token_hash": hashlib.sha256(raw.encode()).hexdigest(),
+            "role": "admin",
+            "subject": "rsa-admin",
+            "expires_at": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
+        }]}
+        env = production_env(registry)
+        env["AUTH_FAILURE_RATE_LIMIT_PER_MINUTE"] = "0"
+        with patch.dict(os.environ, env, clear=True):
+            with self.assertRaisesRegex(ValueError, "rate limits must be positive"):
+                Settings.from_env()
+
     def test_production_rejects_expiry_beyond_90_days(self) -> None:
         raw = "rsa_" + "y" * 64
         registry = {"tokens": [{

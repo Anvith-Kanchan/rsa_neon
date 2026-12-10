@@ -436,6 +436,45 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.get_json()["error"]["code"], "RATE_LIMITER_UNAVAILABLE")
 
+    def test_invalid_bearer_attempts_are_rate_limited_separately(self) -> None:
+        anonymous = Client(self.app)
+        source_ip = "198.51.100.44"
+        for _ in range(self.settings.auth_failure_rate_limit_per_minute):
+            response = anonymous.get(
+                "/api/v1/session",
+                environ_overrides={"REMOTE_ADDR": source_ip},
+            )
+            self.assertEqual(response.status_code, 401)
+        limited = anonymous.get(
+            "/api/v1/session",
+            environ_overrides={"REMOTE_ADDR": source_ip},
+        )
+        self.assertEqual(limited.status_code, 429)
+        with self.db.read_connection() as conn:
+            self.assertEqual(conn.execute(text("SELECT COUNT(*) FROM assistance_requests")).scalar_one(), 0)
+
+    def test_production_disables_synthetic_analytics_endpoint(self) -> None:
+        production_settings = replace(
+            self.settings,
+            environment="production",
+            allow_demo_reset=False,
+            enable_hsts=True,
+        )
+        production_app = create_app(
+            settings=production_settings,
+            db=self.db,
+            redis_runtime=self.redis,
+            embedding_provider=self.embedder,
+            llm_provider=self.llm,
+        )
+        token = self.settings.api_tokens[0]["token"]
+        client = AuthenticatedClient(production_app, token)
+        response = client.get("/api/v1/analytics/demo")
+        self.assertEqual(response.status_code, 404)
+        self.assertIn("Cache-Control", response.headers)
+        self.assertIn("frame-src 'none'", response.headers["Content-Security-Policy"])
+        self.assertIn("worker-src 'none'", response.headers["Content-Security-Policy"])
+
     def test_authentication_policy_scope_security_headers_and_legacy_history(self) -> None:
         anonymous = Client(self.app)
         public_health = anonymous.get("/api/v1/health")
