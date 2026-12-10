@@ -79,6 +79,10 @@ class Settings:
     enable_hsts: bool
     api_rate_limit_requests_per_minute: int
     trusted_proxy_hops: int
+    auth_failure_rate_limit_per_minute: int
+    request_creation_rate_limit_per_minute: int
+    intelligence_rate_limit_per_minute: int
+    knowledge_ingest_rate_limit_per_hour: int
 
     @classmethod
     def from_env(
@@ -130,6 +134,10 @@ class Settings:
         raw_tokens = decoded_tokens.get("tokens", []) if isinstance(decoded_tokens, dict) else None
         if not isinstance(raw_tokens, list):
             raise ValueError("API_TOKENS_JSON must be an object containing a tokens array.")
+        if len(raw_tokens) > 100:
+            raise ValueError("API_TOKENS_JSON cannot contain more than 100 active token entries.")
+        if len(token_payload.encode("utf-8")) > 128 * 1024:
+            raise ValueError("API_TOKENS_JSON exceeds the 128 KB configuration limit.")
         from datetime import datetime, timezone, timedelta
         api_tokens: list[dict[str, str]] = []
         seen_tokens: set[str] = set()
@@ -146,6 +154,10 @@ class Settings:
             expires_at = str(item.get("expires_at", "")).strip()
             if role not in {"admin", "dispatcher", "customer"} or not subject:
                 raise ValueError("API token entries require a valid role and subject.")
+            if len(subject) > 128 or any(ord(char) < 32 or ord(char) == 127 for char in subject):
+                raise ValueError("API token subject must be at most 128 printable characters.")
+            if policy_id and not re.fullmatch(r"[A-Z0-9._-]{1,64}", policy_id):
+                raise ValueError("API token policy_id contains unsupported characters or exceeds 64 characters.")
             if environment == "production" and token:
                 raise ValueError("Production API_TOKENS_JSON must contain SHA-256 token_hash entries and omit plaintext token fields.")
             if environment == "production" and not re.fullmatch(r"[0-9a-f]{64}", token_hash):
@@ -191,8 +203,13 @@ class Settings:
             raise ValueError("Production API_TOKENS_JSON must contain at least one admin token.")
         rate_limit_per_minute = int(_env_value("RATE_LIMIT_REQUESTS_PER_MINUTE", "120"))
         api_rate_limit_per_minute = int(_env_value("API_RATE_LIMIT_REQUESTS_PER_MINUTE", "240"))
-        if environment == "production" and (rate_limit_per_minute <= 0 or api_rate_limit_per_minute <= 0):
-            raise ValueError("Production rate limits must be positive; zero disables the limiter.")
+        auth_failure_rate_limit_per_minute = int(_env_value("AUTH_FAILURE_RATE_LIMIT_PER_MINUTE", "20"))
+        request_creation_rate_limit_per_minute = int(_env_value("REQUEST_CREATION_RATE_LIMIT_PER_MINUTE", "20"))
+        intelligence_rate_limit_per_minute = int(_env_value("INTELLIGENCE_RATE_LIMIT_REQUESTS_PER_MINUTE", "30"))
+        knowledge_ingest_rate_limit_per_hour = int(_env_value("KNOWLEDGE_INGEST_RATE_LIMIT_PER_HOUR", "2"))
+        security_rate_limits = (rate_limit_per_minute, api_rate_limit_per_minute, auth_failure_rate_limit_per_minute, request_creation_rate_limit_per_minute, intelligence_rate_limit_per_minute, knowledge_ingest_rate_limit_per_hour)
+        if environment == "production" and any(value <= 0 for value in security_rate_limits):
+            raise ValueError("Production rate limits must be positive; zero disables a protection.")
         embedding_dimensions = int(os.getenv("EMBEDDING_DIMENSIONS", "384"))
         if embedding_dimensions != 384:
             raise ValueError("This Alembic schema is fixed at vector(384). Changing EMBEDDING_DIMENSIONS requires a dedicated schema migration and reindex.")
@@ -248,4 +265,8 @@ class Settings:
             enable_hsts=_env_bool("ENABLE_HSTS", environment == "production"),
             api_rate_limit_requests_per_minute=api_rate_limit_per_minute,
             trusted_proxy_hops=trusted_proxy_hops,
+            auth_failure_rate_limit_per_minute=auth_failure_rate_limit_per_minute,
+            request_creation_rate_limit_per_minute=request_creation_rate_limit_per_minute,
+            intelligence_rate_limit_per_minute=intelligence_rate_limit_per_minute,
+            knowledge_ingest_rate_limit_per_hour=knowledge_ingest_rate_limit_per_hour,
         )

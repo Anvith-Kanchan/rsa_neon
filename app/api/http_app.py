@@ -247,11 +247,27 @@ class RoadsideAssistWSGIApp:
     def _authorize(self, request: Request, endpoint: str) -> None:
         if endpoint in {"serve_index", "serve_static", "health_live", "health"}:
             return
-        principal = authenticate_request(
-            request,
-            enabled=self.settings.auth_enabled,
-            token_registry=self.settings.api_tokens,
-        )
+        try:
+            principal = authenticate_request(
+                request,
+                enabled=self.settings.auth_enabled,
+                token_registry=self.settings.api_tokens,
+            )
+        except AppError as exc:
+            if exc.status_code == 401:
+                client_ip = (request.remote_addr or "local").strip()[:64]
+                client_tag = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()[:20]
+                logger.warning(
+                    "authentication_failed endpoint=%s client_tag=%s",
+                    endpoint,
+                    client_tag,
+                )
+                self._enforce_rate_limit(
+                    request,
+                    "auth-failure",
+                    limit=self.settings.auth_failure_rate_limit_per_minute,
+                )
+            raise
         request.environ["rsa.principal"] = principal
         access = {
             "health": {"admin", "dispatcher", "customer"},
@@ -300,15 +316,18 @@ class RoadsideAssistWSGIApp:
             raise ForbiddenError("Customer access is restricted to the policy associated with the access token.")
 
     def _enforce_rate_limit(
-        self, request: Request, bucket_suffix: str, *, limit: int | None = None
+        self, request: Request, bucket_suffix: str, *, limit: int | None = None,
+        window_seconds: int = 60,
     ) -> None:
-        # Do not trust X-Forwarded-For unless a trusted proxy layer explicitly normalizes REMOTE_ADDR.
+        # ProxyFix normalizes REMOTE_ADDR only for the configured trusted ingress hops.
+        # Keep raw client IP addresses out of Redis keys.
         client_ip = (request.remote_addr or "local").strip()[:64]
+        client_tag = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()[:24]
         try:
             allowed, remaining, window_s = self.redis.check_rate_limit(
-                bucket=f"{client_ip}:{bucket_suffix}",
+                bucket=f"{client_tag}:{bucket_suffix}",
                 limit=limit if limit is not None else self.settings.rate_limit_requests_per_minute,
-                window_seconds=60,
+                window_seconds=window_seconds,
                 fail_closed=self.settings.environment == "production",
             )
         except RedisError as exc:
@@ -442,7 +461,9 @@ class RoadsideAssistWSGIApp:
         return self._json_response({"requests": items, "count": len(items)})
 
     def create_request(self, request: Request) -> Response:
-        self._enforce_rate_limit(request, "create_request")
+        self._enforce_rate_limit(
+            request, "create_request", limit=self.settings.request_creation_rate_limit_per_minute
+        )
         raw_body = self._parse_json_body(request)
         try:
             payload = CreateAssistanceRequestInput.model_validate(raw_body)
@@ -624,7 +645,9 @@ class RoadsideAssistWSGIApp:
         return response
 
     def intelligence_search(self, request: Request) -> Response:
-        self._enforce_rate_limit(request, "intelligence")
+        self._enforce_rate_limit(
+            request, "intelligence", limit=self.settings.intelligence_rate_limit_per_minute
+        )
         raw_body = self._parse_json_body(request)
         try:
             payload = IntelligenceSearchInput.model_validate(raw_body)
@@ -670,7 +693,13 @@ class RoadsideAssistWSGIApp:
         result = self.intelligence.ask_assistant(payload)
         return self._json_response(result)
 
-    def intelligence_ingest(self, _request: Request) -> Response:
+    def intelligence_ingest(self, request: Request) -> Response:
+        self._enforce_rate_limit(
+            request,
+            "knowledge-ingest",
+            limit=self.settings.knowledge_ingest_rate_limit_per_hour,
+            window_seconds=3600,
+        )
         kb_summary = self.intelligence.ingest_knowledge_directory(KNOWLEDGE_DIR)
         incident_summary = self.intelligence.backfill_completed_incidents()
         return self._json_response({"knowledge_base": kb_summary, "incidents": incident_summary})
@@ -834,14 +863,22 @@ class RoadsideAssistWSGIApp:
 
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         response.headers["X-Request-ID"] = trace_id
+        response.headers.setdefault("Cache-Control", "no-store")
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-DNS-Prefetch-Control"] = "off"
+        response.headers["X-Download-Options"] = "noopen"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
         response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         response.headers["X-Permitted-Cross-Domain-Policies"] = "none"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; upgrade-insecure-requests"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'none'; "
+            "frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; font-src 'self'; "
+            "media-src 'self'; worker-src 'none'; style-src 'self' 'unsafe-inline'; "
+            "script-src 'self'; connect-src 'self'; upgrade-insecure-requests"
+        )
         if self.settings.enable_hsts:
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         if response.status_code == 401:

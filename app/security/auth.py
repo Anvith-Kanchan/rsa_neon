@@ -41,6 +41,8 @@ def authenticate_request(
         raise AppError("The supplied access token is invalid.", status_code=401, error_code="INVALID_ACCESS_TOKEN")
 
     supplied_hash = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
+    matched_entry: dict[str, str] | None = None
+    # Scan the complete bounded registry so token position does not create an early-return timing signal.
     for entry in token_registry:
         expected_hash = entry.get("token_hash") or ""
         matches = (
@@ -48,27 +50,34 @@ def authenticate_request(
             if expected_hash
             else hmac.compare_digest(supplied, entry.get("token", ""))
         )
-        if not matches:
-            continue
-        expires_at = entry.get("expires_at") or ""
-        if expires_at:
-            try:
-                expiry = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
-            except ValueError:
-                continue
-            if expiry.tzinfo is None or expiry <= datetime.now(timezone.utc):
-                continue
-        return Principal(
-            subject=entry["subject"],
-            role=entry["role"],
-            policy_id=entry.get("policy_id") or None,
-            token_id=entry.get("token_id") or None,
+        if matches:
+            matched_entry = entry
+
+    if matched_entry is None:
+        raise AppError(
+            "The supplied access token is invalid.",
+            status_code=401,
+            error_code="INVALID_ACCESS_TOKEN",
         )
 
-    raise AppError(
-        "The supplied access token is invalid.",
-        status_code=401,
-        error_code="INVALID_ACCESS_TOKEN",
+    expires_at = matched_entry.get("expires_at") or ""
+    if expires_at:
+        try:
+            expiry = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+        except ValueError:
+            expiry = None
+        if expiry is None or expiry.tzinfo is None or expiry <= datetime.now(timezone.utc):
+            raise AppError(
+                "The supplied access token is invalid.",
+                status_code=401,
+                error_code="INVALID_ACCESS_TOKEN",
+            )
+
+    return Principal(
+        subject=matched_entry["subject"],
+        role=matched_entry["role"],
+        policy_id=matched_entry.get("policy_id") or None,
+        token_id=matched_entry.get("token_id") or None,
     )
 
 
