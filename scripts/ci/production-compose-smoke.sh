@@ -122,7 +122,16 @@ PY
 echo "Checking effective PostgreSQL table grants..."
 grants="$("${dc[@]}" exec -T postgres psql -U postgres -d rsa_neon -Atc "SELECT concat_ws(',', has_table_privilege('rsa_api','assistance_requests','INSERT'), has_table_privilege('rsa_api','assistance_requests','DELETE'), has_table_privilege('rsa_api','service_partners','UPDATE'), has_table_privilege('rsa_api','event_outbox','UPDATE'), has_table_privilege('rsa_outbox','event_outbox','UPDATE'), has_table_privilege('rsa_outbox','assistance_requests','SELECT'), has_table_privilege('rsa_event_worker','assistance_requests','SELECT'), has_table_privilege('rsa_event_worker','assistance_requests','UPDATE'), has_table_privilege('rsa_event_worker','event_outbox','UPDATE'), has_table_privilege('rsa_event_worker','processed_events','INSERT'), has_table_privilege('rsa_event_worker','knowledge_chunks','INSERT'))")"
 echo "Effective grants: $grants"
-test "$grants" = "true,false,false,false,true,false,true,false,false,true,true"
+expected_grants="true,false,false,false,true,false,true,false,false,true,true"
+if [ "$grants" != "$expected_grants" ]; then
+  echo "Expected grants: $expected_grants" >&2
+  echo "Actual grants:   $grants" >&2
+  echo "Runtime role memberships:" >&2
+  "${dc[@]}" exec -T postgres psql -U postgres -d rsa_neon -c "SELECT member.rolname AS member, role.rolname AS granted_role, membership.admin_option FROM pg_auth_members membership JOIN pg_roles role ON role.oid = membership.roleid JOIN pg_roles member ON member.oid = membership.member;" >&2
+  echo "Relevant ACLs:" >&2
+  "${dc[@]}" exec -T postgres psql -U postgres -d rsa_neon -c "SELECT grantee, table_name, privilege_type FROM information_schema.role_table_grants WHERE grantee IN ('rsa_api','rsa_api_runtime','rsa_outbox','rsa_outbox_runtime','rsa_event_worker','rsa_event_worker_runtime') ORDER BY grantee, table_name, privilege_type;" >&2
+  exit 1
+fi
 
 api_user="$("${dc[@]}" exec -T api python -c "from sqlalchemy import create_engine,text; from app.config import Settings; s=Settings.from_env(); e=create_engine(s.database_url); c=e.connect(); print(c.execute(text('SELECT current_user')).scalar()); c.close(); e.dispose()")"
 outbox_user="$("${dc[@]}" exec -T outbox-publisher python -c "from sqlalchemy import create_engine,text; from app.config import Settings; s=Settings.from_env(); e=create_engine(s.database_url); c=e.connect(); print(c.execute(text('SELECT current_user')).scalar()); c.close(); e.dispose()")"
