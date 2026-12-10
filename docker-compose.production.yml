@@ -40,14 +40,23 @@ services:
     networks: [backend]
     secrets: [migration_database_url]
     read_only: true
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,size=32m
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 33554432
+          mode: 1777
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     command: ["sh", "-c", "alembic upgrade head && python scripts/apply_runtime_db_grants.py"]
   api:
     volumes: !override
       - rsa_prod_hf_cache:/home/appuser/.cache/huggingface
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 67108864
+          mode: 1777
     environment:
       APP_ENV: production
       APP_COMPONENT: api
@@ -63,8 +72,6 @@ services:
       API_TOKENS_JSON_FILE: /run/secrets/api_tokens_json
     ports: !reset []
     read_only: true
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,size=64m
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
@@ -89,12 +96,16 @@ services:
       REDIS_URL: !reset null
       REDIS_URL_FILE: /run/secrets/outbox_redis_url
     read_only: true
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,size=32m
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     networks: [backend]
     secrets: [outbox_database_url, outbox_redis_url]
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 33554432
+          mode: 1777
     depends_on:
       postgres:
         condition: service_healthy
@@ -105,6 +116,11 @@ services:
   event-worker:
     volumes: !override
       - rsa_prod_hf_cache:/home/appuser/.cache/huggingface
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 67108864
+          mode: 1777
     environment:
       APP_ENV: production
       APP_COMPONENT: event-worker
@@ -116,8 +132,6 @@ services:
       REDIS_URL: !reset null
       REDIS_URL_FILE: /run/secrets/event_worker_redis_url
     read_only: true
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,size=64m
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     networks: [backend, egress]
