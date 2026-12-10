@@ -25,6 +25,8 @@ JSON bodies are capped; non-JSON mutations are rejected. A global per-client rat
 PostgreSQL remains authoritative; Redis is cache/stream/rate-limit only. Production disables demo reset and denies the synthetic analytics endpoint. Synthetic analytics is isolated. API, outbox and event worker use separate containers/logins. DB/Redis/migrations/outbox are internal; API is attached to a reverse-proxy edge; API and event worker join restricted egress. Containers run non-root, drop capabilities, enable no-new-privileges and use read-only root filesystems with bounded tmpfs.
 
 ## OWASP coverage
+The detailed implementation-to-test mapping and external deployment boundaries are recorded in [PRODUCTION_SECURITY_TEST_MATRIX.md](PRODUCTION_SECURITY_TEST_MATRIX.md).
+
 | Area | Controls |
 |---|---|
 | A01 Broken Access Control / API1, API5 | Route roles, session capabilities, policy/object authorization and tests |
