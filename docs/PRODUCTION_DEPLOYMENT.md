@@ -4,12 +4,14 @@ Requires Docker Compose v2.24+, a separate TLS reverse proxy/WAF and protected s
 
 Create a protected folder such as `C:\\rsa-secrets`. Generate independent random passwords (at least 32 random bytes) for Postgres bootstrap, migrator, API, worker and Redis; URL-encode connection-string passwords.
 
-Create secret files for the bootstrap/migrator/API/outbox/event-worker passwords, migration/API/outbox/event-worker database URLs, Redis URL, Redis ACL and hash-only API token JSON. Use separate logins in each database URL. Generate the API token registry with `python scripts/generate_api_tokens.py`.
+Create secret files for the bootstrap/migrator/API/outbox/event-worker database passwords; migration/API/outbox/event-worker PostgreSQL URLs; three independent Redis URLs and passwords; Redis ACL; and hash-only API token JSON. Only the API receives the token registry. Use separate logins in each database URL. Generate the API token registry with `python scripts/generate_api_tokens.py`.
 
-Example Redis ACL (use the same password as the Redis URL):
+Example Redis ACL file (use different random passwords and Redis URLs for each component):
 ```text
 user default off
-user rsa_app on >REPLACE_WITH_RANDOM_REDIS_PASSWORD ~rsa:* &rsa:* +ping +get +setex +del +incr +zremrangebyscore +zadd +zcard +expire +multi +exec +discard +xgroup|create +xadd +xread +xreadgroup +xautoclaim +xack +xpending +xinfo|streams +xlen +client|setinfo
+user rsa_api on >REPLACE_WITH_API_REDIS_PASSWORD ~rsa:* &rsa:* +ping +get +setex +del +incr +zremrangebyscore +zadd +zcard +expire +multi +exec +discard +xread +xrange +xrevrange +xinfo|stream +xlen +xpending +client|setinfo
+user rsa_outbox on >REPLACE_WITH_OUTBOX_REDIS_PASSWORD ~rsa:* &rsa:* +ping +xadd +client|setinfo
+user rsa_event_worker on >REPLACE_WITH_EVENT_WORKER_REDIS_PASSWORD ~rsa:* &rsa:* +ping +del +xgroup|create +xreadgroup +xautoclaim +xack +xpending +xadd +client|setinfo
 ```
 
 ## Provision real operating data before public traffic

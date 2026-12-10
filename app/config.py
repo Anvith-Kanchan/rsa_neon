@@ -127,7 +127,10 @@ class Settings:
         if environment == "production" and trusted_proxy_hops < 1:
             raise ValueError("Production requires TRUSTED_PROXY_HOPS >= 1 behind a trusted TLS ingress.")
         if environment == "production":
-            for secret_name in ("DATABASE_URL", "REDIS_URL"):
+            required_secrets = ["DATABASE_URL"]
+            if component in {"api", "outbox", "event-worker"}:
+                required_secrets.append("REDIS_URL")
+            for secret_name in required_secrets:
                 if not os.getenv(secret_name) and not os.getenv(f"{secret_name}_FILE"):
                     raise ValueError(f"{secret_name} or {secret_name}_FILE must be configured in production.")
             if component == "api" and not os.getenv("API_TOKENS_JSON") and not os.getenv("API_TOKENS_JSON_FILE"):

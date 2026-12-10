@@ -13,15 +13,16 @@ This branch adds an enforceable production profile; it does not certify a deploy
 Production Compose uses mounted Docker secrets via `NAME_FILE`. Do not commit credentials or bake them into images.
 - `rsa_migrator` owns schema objects and runs Alembic.
 - `rsa_api` is the API runtime login.
-- `rsa_worker` is the worker runtime login.
-- `rsa_runtime` is a NOLOGIN group with runtime DML/sequence privileges.
-- PostgreSQL and Redis ports are not published. Redis disables the default ACL user.
+- `rsa_outbox` / `rsa_outbox_runtime` can read and update only the transactional outbox.
+- `rsa_event_worker` / `rsa_event_worker_runtime` can read request/history source rows and write knowledge-index/event-receipt rows, but cannot mutate dispatch requests or publish outbox records.
+- PostgreSQL and Redis ports are not published. Redis disables the default ACL user and uses different least-privilege ACL users/URLs for API, outbox publisher and event worker.
+- Only the API receives the API token registry. Migration and worker components declare their component type and do not receive API bearer-token hashes.
 
 ## Request and transport security
 JSON bodies are capped; non-JSON mutations are rejected. A global per-client rate limit applies to authenticated APIs. Production fails closed with HTTP 503 if Redis is unavailable. Rate-limit identity uses WSGI `REMOTE_ADDR`; ingress must overwrite forwarding headers. Responses include no-sniff, frame denial, strict referrer policy, CSP, COOP, CORP and restrictive permissions policy. HSTS is enabled in production behind trusted TLS ingress. Bearer tokens remain in per-tab `sessionStorage`; no cookie auth or permissive CORS is used.
 
 ## Boundaries
-PostgreSQL remains authoritative; Redis is cache/stream/rate-limit only. Production disables demo reset. Synthetic analytics is isolated. API, outbox and event worker use separate containers/logins. DB/Redis/migrations/outbox are internal; API is attached to a reverse-proxy edge; API and event worker join restricted egress. Containers run non-root, drop capabilities, enable no-new-privileges and use read-only root filesystems with bounded tmpfs.
+PostgreSQL remains authoritative; Redis is cache/stream/rate-limit only. Production disables demo reset and denies the synthetic analytics endpoint. Synthetic analytics is isolated. API, outbox and event worker use separate containers/logins. DB/Redis/migrations/outbox are internal; API is attached to a reverse-proxy edge; API and event worker join restricted egress. Containers run non-root, drop capabilities, enable no-new-privileges and use read-only root filesystems with bounded tmpfs.
 
 ## OWASP coverage
 | Area | Controls |

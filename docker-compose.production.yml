@@ -21,9 +21,9 @@ services:
       - rsa_prod_redisdata:/data
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--protected-mode", "yes", "--aclfile", "/run/secrets/redis_users_acl"]
     networks: [backend]
-    secrets: [redis_users_acl, redis_password]
+    secrets: [redis_users_acl, rsa_api_redis_password]
     healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$(cat /run/secrets/redis_password)\" redis-cli --user rsa_app ping | grep -q PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$(cat /run/secrets/rsa_api_redis_password)\" redis-cli --user rsa_api ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 15
@@ -35,13 +35,9 @@ services:
       ALLOW_DEMO_RESET: "false"
       DATABASE_URL: !reset null
       DATABASE_URL_FILE: /run/secrets/migration_database_url
-      REDIS_URL: !reset null
-      REDIS_URL_FILE: /run/secrets/redis_url
       TRUSTED_PROXY_HOPS: "1"
-      API_TOKENS_JSON: !reset null
-      API_TOKENS_JSON_FILE: /run/secrets/api_tokens_json
     networks: [backend]
-    secrets: [migration_database_url, redis_url, api_tokens_json]
+    secrets: [migration_database_url]
     read_only: true
     tmpfs: [/tmp:rw,noexec,nosuid,size=32m]
     cap_drop: [ALL]
@@ -59,7 +55,7 @@ services:
       DATABASE_URL: !reset null
       DATABASE_URL_FILE: /run/secrets/api_database_url
       REDIS_URL: !reset null
-      REDIS_URL_FILE: /run/secrets/redis_url
+      REDIS_URL_FILE: /run/secrets/api_redis_url
       API_TOKENS_JSON: !reset null
       API_TOKENS_JSON_FILE: /run/secrets/api_tokens_json
     ports: !reset []
@@ -69,7 +65,7 @@ services:
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
     networks: [edge, backend, egress]
-    secrets: [api_database_url, redis_url, api_tokens_json]
+    secrets: [api_database_url, api_redis_url, api_tokens_json]
     depends_on:
       postgres:
         condition: service_healthy
@@ -86,13 +82,13 @@ services:
       DATABASE_URL: !reset null
       DATABASE_URL_FILE: /run/secrets/outbox_database_url
       REDIS_URL: !reset null
-      REDIS_URL_FILE: /run/secrets/redis_url
+      REDIS_URL_FILE: /run/secrets/outbox_redis_url
     read_only: true
     tmpfs: [/tmp:rw,noexec,nosuid,size=32m]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     networks: [backend]
-    secrets: [outbox_database_url, redis_url]
+    secrets: [outbox_database_url, outbox_redis_url]
     depends_on:
       postgres:
         condition: service_healthy
@@ -111,13 +107,13 @@ services:
       DATABASE_URL: !reset null
       DATABASE_URL_FILE: /run/secrets/event_worker_database_url
       REDIS_URL: !reset null
-      REDIS_URL_FILE: /run/secrets/redis_url
+      REDIS_URL_FILE: /run/secrets/event_worker_redis_url
     read_only: true
     tmpfs: [/tmp:rw,noexec,nosuid,size=64m]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     networks: [backend, egress]
-    secrets: [event_worker_database_url, redis_url]
+    secrets: [event_worker_database_url, event_worker_redis_url]
     depends_on:
       postgres:
         condition: service_healthy
@@ -155,8 +151,18 @@ secrets:
     file: ${RSA_OUTBOX_DATABASE_URL_FILE:?Set RSA_OUTBOX_DATABASE_URL_FILE}
   event_worker_database_url:
     file: ${RSA_EVENT_WORKER_DATABASE_URL_FILE:?Set RSA_EVENT_WORKER_DATABASE_URL_FILE}
-  redis_url:
-    file: ${RSA_REDIS_URL_FILE:?Set RSA_REDIS_URL_FILE}
+  api_redis_url:
+    file: ${RSA_API_REDIS_URL_FILE:?Set RSA_API_REDIS_URL_FILE}
+  outbox_redis_url:
+    file: ${RSA_OUTBOX_REDIS_URL_FILE:?Set RSA_OUTBOX_REDIS_URL_FILE}
+  event_worker_redis_url:
+    file: ${RSA_EVENT_WORKER_REDIS_URL_FILE:?Set RSA_EVENT_WORKER_REDIS_URL_FILE}
+  rsa_api_redis_password:
+    file: ${RSA_API_REDIS_PASSWORD_FILE:?Set RSA_API_REDIS_PASSWORD_FILE}
+  rsa_outbox_redis_password:
+    file: ${RSA_OUTBOX_REDIS_PASSWORD_FILE:?Set RSA_OUTBOX_REDIS_PASSWORD_FILE}
+  rsa_event_worker_redis_password:
+    file: ${RSA_EVENT_WORKER_REDIS_PASSWORD_FILE:?Set RSA_EVENT_WORKER_REDIS_PASSWORD_FILE}
   api_tokens_json:
     file: ${RSA_API_TOKENS_JSON_FILE:?Set RSA_API_TOKENS_JSON_FILE}
   redis_users_acl:
