@@ -122,7 +122,7 @@ PY
 echo "Checking effective PostgreSQL table grants..."
 grants="$("${dc[@]}" exec -T postgres psql -U postgres -d rsa_neon -Atc "SELECT concat_ws(',', has_table_privilege('rsa_api','assistance_requests','INSERT'), has_table_privilege('rsa_api','assistance_requests','DELETE'), has_table_privilege('rsa_api','service_partners','UPDATE'), has_table_privilege('rsa_api','event_outbox','UPDATE'), has_table_privilege('rsa_outbox','event_outbox','UPDATE'), has_table_privilege('rsa_outbox','assistance_requests','SELECT'), has_table_privilege('rsa_event_worker','assistance_requests','SELECT'), has_table_privilege('rsa_event_worker','assistance_requests','UPDATE'), has_table_privilege('rsa_event_worker','event_outbox','UPDATE'), has_table_privilege('rsa_event_worker','processed_events','INSERT'), has_table_privilege('rsa_event_worker','knowledge_chunks','INSERT'))")"
 echo "Effective grants: $grants"
-expected_grants="true,false,false,false,true,false,true,false,false,true,true"
+expected_grants="t,f,f,f,t,f,t,f,f,t,t" # psql renders booleans as t/f with -At
 if [ "$grants" != "$expected_grants" ]; then
   echo "Expected grants: $expected_grants" >&2
   echo "Actual grants:   $grants" >&2

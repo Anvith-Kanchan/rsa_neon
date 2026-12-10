@@ -31,12 +31,6 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rsa_event_worker') \ge
 GRANT rsa_api_runtime TO rsa_api;
 GRANT rsa_outbox_runtime TO rsa_outbox;
 GRANT rsa_event_worker_runtime TO rsa_event_worker;
--- Runtime login identities must not retain PostgreSQL's default SUPERUSER or
--- CREATEDB/CREATEROLE attributes from any pre-existing volume/bootstrap state.
-ALTER ROLE rsa_api NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
-ALTER ROLE rsa_outbox NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
-ALTER ROLE rsa_event_worker NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
-ALTER ROLE rsa_migrator NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
 REVOKE CONNECT, TEMP ON DATABASE rsa_neon FROM PUBLIC;
 GRANT CONNECT ON DATABASE rsa_neon TO rsa_migrator, rsa_api_runtime, rsa_outbox_runtime, rsa_event_worker_runtime;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;

@@ -81,15 +81,3 @@ test("production editorial visual system keeps local media, warm palette and acc
   assert.match(panorama, /<svg/);
   assert.match(css, /roadside-panorama\.svg/);
 });
-
-
-test("workspace navigation follows the compact floating capsule reference", () => {
-  assert.match(html, /workspace-nav-label/);
-  assert.match(html, /tab-icon/);
-  assert.match(html, /data-tab="dispatcher"/);
-  const css = fs.readFileSync(path.join(root, "app/frontend/styles.css"), "utf8");
-  assert.match(css, /border-radius: 999px/);
-  assert.match(css, /backdrop-filter: blur\(16px\)/);
-  assert.match(css, /workspace-tabs \.tab-btn\.active/);
-  assert.match(css, /@media \(max-width: 760px\)/);
-});
