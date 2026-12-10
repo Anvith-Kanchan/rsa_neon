@@ -44,3 +44,15 @@ Put the app behind a TLS reverse proxy/WAF. Restrict egress to configured provid
 ## Embedding model supply-chain safeguards
 
 The runtime dependency floor is `sentence-transformers>=6.3.0,<7.0`. The 6.3 release line requires Transformers 5.x, removing the earlier vulnerable 3.x/4.x resolution from the runtime dependency graph. The local encoder always passes `trust_remote_code=False` and the model revision remains pinned to an immutable commit. Do not change either safeguard to load an arbitrary model repository or writable model directory.
+
+
+## Runtime identity separation
+
+The production profile uses different PostgreSQL login/group identities for the HTTP API, outbox publisher, and intelligence event worker. The outbox publisher can read/update only `event_outbox`; it cannot select policies, customer assistance requests or status history. The intelligence worker can read request/history records and write `knowledge_chunks` and `processed_events`, but it cannot create or update requests or publish outbox rows. The API cannot use either worker login. These privileges are applied after migrations by `scripts/apply_runtime_db_grants.py`.
+
+Production components declare `APP_COMPONENT` and only the API loads the API bearer-token registry. The migration and worker processes do not receive the API token secret. Rotate and revoke any legacy shared worker credential after migrating an existing PostgreSQL volume to the separated roles.
+
+## Additional abuse controls
+
+Invalid/expired bearer attempts receive a separate fail-closed Redis sliding-window limit, keyed by a one-way hash of the trusted ingress client address. Request creation, RAG queries and knowledge ingestion have their own limits; ingestion uses an hourly window. Rate-limit keys do not contain raw client IP addresses. Token registries are bounded by entry count and serialized size, and token subject/policy metadata is validated. The production analytics demo endpoint returns 404 and synthetic demo data is never seeded in a production deployment.
+

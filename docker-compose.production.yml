@@ -11,7 +11,7 @@ services:
       timeout: 5s
       retries: 15
     networks: [backend]
-    secrets: [postgres_bootstrap_password, rsa_api_db_password, rsa_worker_db_password, rsa_migrator_db_password]
+    secrets: [postgres_bootstrap_password, rsa_api_db_password, rsa_outbox_db_password, rsa_event_worker_db_password, rsa_migrator_db_password]
     volumes: !override
       - rsa_prod_pgdata:/var/lib/postgresql/data
       - ./deploy/postgres/01-create-runtime-roles.sh:/docker-entrypoint-initdb.d/01-create-runtime-roles.sh:ro
@@ -30,6 +30,7 @@ services:
   migrate:
     environment:
       APP_ENV: production
+      APP_COMPONENT: migrate
       AUTH_ENABLED: "true"
       ALLOW_DEMO_RESET: "false"
       DATABASE_URL: !reset null
@@ -79,20 +80,19 @@ services:
   outbox-publisher:
     environment:
       APP_ENV: production
+      APP_COMPONENT: outbox
       AUTH_ENABLED: "true"
       TRUSTED_PROXY_HOPS: "1"
       DATABASE_URL: !reset null
-      DATABASE_URL_FILE: /run/secrets/worker_database_url
+      DATABASE_URL_FILE: /run/secrets/outbox_database_url
       REDIS_URL: !reset null
       REDIS_URL_FILE: /run/secrets/redis_url
-      API_TOKENS_JSON: !reset null
-      API_TOKENS_JSON_FILE: /run/secrets/api_tokens_json
     read_only: true
     tmpfs: [/tmp:rw,noexec,nosuid,size=32m]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     networks: [backend]
-    secrets: [worker_database_url, redis_url, api_tokens_json]
+    secrets: [outbox_database_url, redis_url]
     depends_on:
       postgres:
         condition: service_healthy
@@ -105,20 +105,19 @@ services:
       - rsa_prod_hf_cache:/home/appuser/.cache/huggingface
     environment:
       APP_ENV: production
+      APP_COMPONENT: event-worker
       AUTH_ENABLED: "true"
       TRUSTED_PROXY_HOPS: "1"
       DATABASE_URL: !reset null
-      DATABASE_URL_FILE: /run/secrets/worker_database_url
+      DATABASE_URL_FILE: /run/secrets/event_worker_database_url
       REDIS_URL: !reset null
       REDIS_URL_FILE: /run/secrets/redis_url
-      API_TOKENS_JSON: !reset null
-      API_TOKENS_JSON_FILE: /run/secrets/api_tokens_json
     read_only: true
     tmpfs: [/tmp:rw,noexec,nosuid,size=64m]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     networks: [backend, egress]
-    secrets: [worker_database_url, redis_url, api_tokens_json]
+    secrets: [event_worker_database_url, redis_url]
     depends_on:
       postgres:
         condition: service_healthy
@@ -142,16 +141,20 @@ secrets:
     file: ${RSA_POSTGRES_BOOTSTRAP_PASSWORD_FILE:?Set RSA_POSTGRES_BOOTSTRAP_PASSWORD_FILE}
   rsa_api_db_password:
     file: ${RSA_API_DB_PASSWORD_FILE:?Set RSA_API_DB_PASSWORD_FILE}
-  rsa_worker_db_password:
-    file: ${RSA_WORKER_DB_PASSWORD_FILE:?Set RSA_WORKER_DB_PASSWORD_FILE}
+  rsa_outbox_db_password:
+    file: ${RSA_OUTBOX_DB_PASSWORD_FILE:?Set RSA_OUTBOX_DB_PASSWORD_FILE}
+  rsa_event_worker_db_password:
+    file: ${RSA_EVENT_WORKER_DB_PASSWORD_FILE:?Set RSA_EVENT_WORKER_DB_PASSWORD_FILE}
   rsa_migrator_db_password:
     file: ${RSA_MIGRATOR_DB_PASSWORD_FILE:?Set RSA_MIGRATOR_DB_PASSWORD_FILE}
   api_database_url:
     file: ${RSA_API_DATABASE_URL_FILE:?Set RSA_API_DATABASE_URL_FILE}
   migration_database_url:
     file: ${RSA_MIGRATION_DATABASE_URL_FILE:?Set RSA_MIGRATION_DATABASE_URL_FILE}
-  worker_database_url:
-    file: ${RSA_WORKER_DATABASE_URL_FILE:?Set RSA_WORKER_DATABASE_URL_FILE}
+  outbox_database_url:
+    file: ${RSA_OUTBOX_DATABASE_URL_FILE:?Set RSA_OUTBOX_DATABASE_URL_FILE}
+  event_worker_database_url:
+    file: ${RSA_EVENT_WORKER_DATABASE_URL_FILE:?Set RSA_EVENT_WORKER_DATABASE_URL_FILE}
   redis_url:
     file: ${RSA_REDIS_URL_FILE:?Set RSA_REDIS_URL_FILE}
   api_tokens_json:

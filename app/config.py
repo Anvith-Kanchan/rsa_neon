@@ -76,6 +76,7 @@ class Settings:
     embedding_model_revision: str
     log_level: str
     environment: str
+    component: str
     enable_hsts: bool
     api_rate_limit_requests_per_minute: int
     trusted_proxy_hops: int
@@ -97,6 +98,9 @@ class Settings:
         environment = _env_value("APP_ENV", "development").strip().lower()
         if environment not in {"development", "test", "staging", "production"}:
             raise ValueError("APP_ENV must be development, test, staging, or production.")
+        component = _env_value("APP_COMPONENT", "api").strip().lower()
+        if component not in {"api", "migrate", "outbox", "event-worker"}:
+            raise ValueError("APP_COMPONENT must be api, migrate, outbox, or event-worker.")
         raw_db_url = database_url_override or _env_value(
             "DATABASE_URL",
             "postgresql+psycopg://rsa_user:rsa_password@localhost:5432/rsa_neon",
@@ -123,9 +127,11 @@ class Settings:
         if environment == "production" and trusted_proxy_hops < 1:
             raise ValueError("Production requires TRUSTED_PROXY_HOPS >= 1 behind a trusted TLS ingress.")
         if environment == "production":
-            for secret_name in ("DATABASE_URL", "REDIS_URL", "API_TOKENS_JSON"):
+            for secret_name in ("DATABASE_URL", "REDIS_URL"):
                 if not os.getenv(secret_name) and not os.getenv(f"{secret_name}_FILE"):
                     raise ValueError(f"{secret_name} or {secret_name}_FILE must be configured in production.")
+            if component == "api" and not os.getenv("API_TOKENS_JSON") and not os.getenv("API_TOKENS_JSON_FILE"):
+                raise ValueError("API_TOKENS_JSON or API_TOKENS_JSON_FILE must be configured for the production API component.")
         token_payload = _env_value("API_TOKENS_JSON", "").strip()
         try:
             decoded_tokens = json.loads(token_payload) if token_payload else {"tokens": []}
@@ -199,7 +205,7 @@ class Settings:
                 "policy_id": policy_id,
                 "expires_at": expires_at,
             })
-        if environment == "production" and not any(token["role"] == "admin" for token in api_tokens):
+        if environment == "production" and component == "api" and not any(token["role"] == "admin" for token in api_tokens):
             raise ValueError("Production API_TOKENS_JSON must contain at least one admin token.")
         rate_limit_per_minute = int(_env_value("RATE_LIMIT_REQUESTS_PER_MINUTE", "120"))
         api_rate_limit_per_minute = int(_env_value("API_RATE_LIMIT_REQUESTS_PER_MINUTE", "240"))
@@ -262,6 +268,7 @@ class Settings:
             embedding_model_revision=embedding_model_revision,
             log_level=_env_value("LOG_LEVEL", "INFO").upper(),
             environment=environment,
+            component=component,
             enable_hsts=_env_bool("ENABLE_HSTS", environment == "production"),
             api_rate_limit_requests_per_minute=api_rate_limit_per_minute,
             trusted_proxy_hops=trusted_proxy_hops,
