@@ -21,47 +21,18 @@
       </div>
 
       <nav id="workspace-tabs" class="workspace-tabs" role="tablist" aria-label="Workspace Switcher" hidden>
-        <button
-          type="button"
-          class="tab-btn active"
-          hidden
-          role="tab"
-          aria-selected="true"
-          data-tab="customer"
-          id="tab-customer"
-        >
-          Customer Portal
+        <span class="workspace-nav-label">WORKSPACE</span>
+        <button type="button" class="tab-btn active" hidden role="tab" aria-selected="true" data-tab="customer" id="tab-customer">
+          <span class="tab-icon" aria-hidden="true">⌂</span><span>Customer</span>
         </button>
-        <button
-          type="button"
-          class="tab-btn"
-          role="tab"
-          hidden
-          aria-selected="false"
-          data-tab="dispatcher"
-          id="tab-dispatcher"
-        >
-          Dispatcher Console
+        <button type="button" class="tab-btn" hidden role="tab" aria-selected="false" data-tab="dispatcher" id="tab-dispatcher">
+          <span class="tab-icon" aria-hidden="true">⇢</span><span>Dispatch</span>
         </button>
-        <button
-          type="button"
-          class="tab-btn"
-          role="tab"
-          aria-selected="false"
-          data-tab="intelligence"
-          id="tab-intelligence"
-        >
-          AI Ops Intelligence
+        <button type="button" class="tab-btn" hidden role="tab" aria-selected="false" data-tab="intelligence" id="tab-intelligence">
+          <span class="tab-icon" aria-hidden="true">⌘</span><span>Intelligence</span>
         </button>
-        <button
-          type="button"
-          class="tab-btn"
-          role="tab"
-          aria-selected="false"
-          data-tab="analytics"
-          id="tab-analytics"
-        >
-          Demand Analytics
+        <button type="button" class="tab-btn" hidden role="tab" aria-selected="false" data-tab="analytics" id="tab-analytics">
+          <span class="tab-icon" aria-hidden="true">▥</span><span>Analytics</span>
         </button>
       </nav>
 
