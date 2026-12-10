@@ -2,7 +2,7 @@ name: CodeQL
 
 on:
   push:
-    branches: [final-production]
+    branches: [loging-and-monitoring, final-production]
   pull_request:
     branches: [final-production]
   schedule:
@@ -14,7 +14,7 @@ permissions:
   security-events: write
 
 concurrency:
-  group: codeql-final-production-${{ github.ref }}
+  group: codeql-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
