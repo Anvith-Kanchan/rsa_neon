@@ -33,6 +33,7 @@ services:
       APP_COMPONENT: migrate
       AUTH_ENABLED: "true"
       ALLOW_DEMO_RESET: "false"
+      API_TOKENS_JSON: !reset null
       DATABASE_URL: !reset null
       DATABASE_URL_FILE: /run/secrets/migration_database_url
       TRUSTED_PROXY_HOPS: "1"
@@ -48,6 +49,7 @@ services:
       - rsa_prod_hf_cache:/home/appuser/.cache/huggingface
     environment:
       APP_ENV: production
+      APP_COMPONENT: api
       AUTH_ENABLED: "true"
       ALLOW_DEMO_RESET: "false"
       ENABLE_HSTS: "true"
@@ -78,6 +80,7 @@ services:
       APP_ENV: production
       APP_COMPONENT: outbox
       AUTH_ENABLED: "true"
+      API_TOKENS_JSON: !reset null
       TRUSTED_PROXY_HOPS: "1"
       DATABASE_URL: !reset null
       DATABASE_URL_FILE: /run/secrets/outbox_database_url
@@ -103,6 +106,7 @@ services:
       APP_ENV: production
       APP_COMPONENT: event-worker
       AUTH_ENABLED: "true"
+      API_TOKENS_JSON: !reset null
       TRUSTED_PROXY_HOPS: "1"
       DATABASE_URL: !reset null
       DATABASE_URL_FILE: /run/secrets/event_worker_database_url
@@ -159,16 +163,10 @@ secrets:
     file: ${RSA_EVENT_WORKER_REDIS_URL_FILE:?Set RSA_EVENT_WORKER_REDIS_URL_FILE}
   rsa_api_redis_password:
     file: ${RSA_API_REDIS_PASSWORD_FILE:?Set RSA_API_REDIS_PASSWORD_FILE}
-  rsa_outbox_redis_password:
-    file: ${RSA_OUTBOX_REDIS_PASSWORD_FILE:?Set RSA_OUTBOX_REDIS_PASSWORD_FILE}
-  rsa_event_worker_redis_password:
-    file: ${RSA_EVENT_WORKER_REDIS_PASSWORD_FILE:?Set RSA_EVENT_WORKER_REDIS_PASSWORD_FILE}
   api_tokens_json:
     file: ${RSA_API_TOKENS_JSON_FILE:?Set RSA_API_TOKENS_JSON_FILE}
   redis_users_acl:
     file: ${RSA_REDIS_ACL_FILE:?Set RSA_REDIS_ACL_FILE}
-  redis_password:
-    file: ${RSA_REDIS_PASSWORD_FILE:?Set RSA_REDIS_PASSWORD_FILE}
 
 volumes:
   rsa_prod_pgdata:

@@ -69,3 +69,15 @@ test("customer-facing landing page uses the new premium responsive visual system
   assert.match(css, /@media \(max-width:760px\)/);
   assert.match(css, /--bg: #f3f0e8/);
 });
+
+test("production editorial visual system keeps local media, warm palette and accessible controls", () => {
+  const css = fs.readFileSync(path.join(root, "app/frontend/styles.css"), "utf8");
+  assert.match(css, /--bg: #f3f0e8/);
+  assert.match(css, /--accent: #b68a4a/);
+  assert.match(css, /:focus-visible/);
+  assert.match(css, /prefers-reduced-motion/);
+  assert.match(css, /@media \(max-width:760px\)/);
+  const panorama = fs.readFileSync(path.join(root, "app/frontend/roadside-panorama.svg"), "utf8");
+  assert.match(panorama, /<svg/);
+  assert.match(css, /roadside-panorama\.svg/);
+});
