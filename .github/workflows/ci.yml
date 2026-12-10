@@ -171,7 +171,7 @@ jobs:
           ! grep -q 'GRANT INSERT, UPDATE, DELETE ON assistance_requests TO rsa_event_worker_runtime' scripts/apply_runtime_db_grants.py
           ! grep -q 'GRANT SELECT ON assistance_requests TO rsa_outbox_runtime' scripts/apply_runtime_db_grants.py
           ! grep -q 'GRANT ALL PRIVILEGES ON ALL TABLES' scripts/apply_runtime_db_grants.py
-          grep -q 'python scripts/apply_runtime_db_grants.py' docker-compose.production.yml
+          grep -q 'python -m scripts.apply_runtime_db_grants' docker-compose.production.yml
           grep -q 'REVOKE CONNECT, TEMP ON DATABASE rsa_neon FROM PUBLIC' deploy/postgres/01-create-runtime-roles.sh
           grep -q 'REVOKE ALL ON SCHEMA public FROM PUBLIC' deploy/postgres/01-create-runtime-roles.sh
           grep -q 'user default off' docs/PRODUCTION_DEPLOYMENT.md
