@@ -175,9 +175,9 @@ jobs:
           grep -q 'REVOKE CONNECT, TEMP ON DATABASE rsa_neon FROM PUBLIC' deploy/postgres/01-create-runtime-roles.sh
           grep -q 'REVOKE ALL ON SCHEMA public FROM PUBLIC' deploy/postgres/01-create-runtime-roles.sh
           grep -q 'user default off' docs/PRODUCTION_DEPLOYMENT.md
-          grep -Fq 'user rsa_api on >REPLACE_WITH_API_REDIS_PASSWORD ~rsa:* &rsa:*' docs/PRODUCTION_DEPLOYMENT.md
-          grep -Fq 'user rsa_outbox on >REPLACE_WITH_OUTBOX_REDIS_PASSWORD ~rsa:* &rsa:*' docs/PRODUCTION_DEPLOYMENT.md
-          grep -Fq 'user rsa_event_worker on >REPLACE_WITH_EVENT_WORKER_REDIS_PASSWORD ~rsa:* &rsa:*' docs/PRODUCTION_DEPLOYMENT.md
+          grep -Fq 'user rsa_api on >REPLACE_WITH_API_REDIS_PASSWORD ~rsa:*' docs/PRODUCTION_DEPLOYMENT.md
+          grep -Fq 'user rsa_outbox on >REPLACE_WITH_OUTBOX_REDIS_PASSWORD ~rsa:events:*' docs/PRODUCTION_DEPLOYMENT.md
+          grep -Fq 'user rsa_event_worker on >REPLACE_WITH_EVENT_WORKER_REDIS_PASSWORD ~rsa:events:*' docs/PRODUCTION_DEPLOYMENT.md
           ! grep -Fq 'user default on' docs/PRODUCTION_DEPLOYMENT.md
           grep -Fq '+xgroup|create' docs/PRODUCTION_DEPLOYMENT.md
           grep -Fq '+client|setinfo' docs/PRODUCTION_DEPLOYMENT.md
