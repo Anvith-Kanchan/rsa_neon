@@ -1334,3 +1334,92 @@ input:focus, select:focus, textarea:focus {
     transition-duration: .01ms !important;
   }
 }
+
+
+/* Reference-led workspace navigation: quiet floating capsule, tactile active state. */
+.topbar-inner {
+  gap: 16px;
+}
+.workspace-tabs {
+  align-items: center;
+  gap: 5px;
+  padding: 6px;
+  border: 1px solid rgba(255,255,255,.58);
+  border-radius: 999px;
+  background: rgba(250,248,241,.94);
+  box-shadow: 0 8px 28px rgba(48,43,34,.08);
+  backdrop-filter: blur(16px);
+}
+.workspace-nav-label {
+  padding: 0 9px 0 12px;
+  color: #9a907e;
+  font-size: 8px;
+  font-weight: 750;
+  letter-spacing: .17em;
+}
+.workspace-tabs .tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 35px;
+  padding: 8px 13px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: #706a5e;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: color .18s ease, background .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+.workspace-tabs .tab-btn:hover {
+  color: #302e27;
+  background: #f1ece1;
+}
+.workspace-tabs .tab-btn.active {
+  color: #f8f5ed;
+  background: #25241f;
+  border-color: #25241f;
+  box-shadow: 0 4px 12px rgba(37,36,31,.16);
+}
+.tab-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  font-size: 13px;
+  line-height: 1;
+}
+.topbar {
+  background: rgba(243,240,232,.94);
+  color: #302e27;
+  border-bottom: 1px solid rgba(211,201,184,.75);
+  box-shadow: 0 4px 22px rgba(50,43,33,.045);
+  backdrop-filter: blur(18px);
+}
+.brand-title { color: #302e27; }
+.brand-subtitle { color: #8b8375; }
+.brand-mark {
+  color: #e7bd7b;
+  background: #292720;
+  border-radius: 50%;
+}
+.topbar-actions .token-input {
+  border-radius: 999px;
+  background: #fffdf8;
+  border-color: #dfd6c6;
+}
+.topbar-actions .btn { min-height: 34px; }
+@media (max-width: 1100px) {
+  .workspace-tabs { max-width: 100%; overflow-x: auto; }
+  .workspace-nav-label { display: none; }
+}
+@media (max-width: 760px) {
+  .workspace-tabs { justify-content: flex-start; border-radius: 18px; }
+  .workspace-tabs .tab-btn { flex: 0 0 auto; padding: 8px 11px; }
+  .topbar { position: relative; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-tabs .tab-btn { transition: none; }
+}
