@@ -67,7 +67,7 @@ class OutboxPublisherWorker:
                     updated = self.outbox_repo.mark_publish_failure(
                         conn,
                         event_id=event["event_id"],
-                        error_message=str(exc),
+                        error_message=f"{type(exc).__name__}: outbox publication failed",
                         current_attempts=int(event.get("attempts", 0)),
                         max_backoff_seconds=self.max_backoff_seconds,
                         lease_owner=self.lease_owner,
@@ -75,11 +75,11 @@ class OutboxPublisherWorker:
                 stats["failed"] += int(updated)
                 stats["lease_lost"] += int(not updated)
                 logger.warning(
-                    "Outbox publish failed event_id=%s attempt=%s lease_updated=%s: %s",
+                    "Outbox publish failed event_id=%s attempt=%s lease_updated=%s error_type=%s",
                     event["event_id"],
                     int(event.get("attempts", 0)) + 1,
                     updated,
-                    exc,
+                    type(exc).__name__,
                 )
             else:
                 with self.db.write_transaction() as conn:
@@ -101,7 +101,7 @@ class OutboxPublisherWorker:
                 if stats["published"] > 0:
                     logger.info("Outbox batch published: %s", stats)
             except Exception as exc:
-                logger.exception("Outbox poll loop error: %s", exc)
+                logger.error("Outbox poll loop error_type=%s", type(exc).__name__)
             time.sleep(self.poll_interval_seconds)
         logger.info("OutboxPublisherWorker stopped cleanly.")
 

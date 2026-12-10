@@ -547,7 +547,12 @@ class RoadsideAssistWSGIApp:
         return self._json_response({"request": self.service.cancel_request(request_id, payload)})
 
     def events_recent(self, request: Request) -> Response:
-        limit = min(50, max(1, int(request.args.get("limit", "20"))))
+        raw_limit = request.args.get("limit", "20")
+        if not raw_limit.isdigit():
+            raise ValidationAppError("limit must be a positive integer.")
+        limit = int(raw_limit)
+        if not 1 <= limit <= 50:
+            raise ValidationAppError("limit must be between 1 and 50.")
         with self.db.read_connection() as conn:
             events = self.outbox_repo.list_recent_events(conn, limit=limit)
         return self._json_response({"events": events, "count": len(events)})
@@ -614,7 +619,13 @@ class RoadsideAssistWSGIApp:
         raw_last_id = (request.headers.get("Last-Event-ID") or request.args.get("last_id") or "$").strip()
         last_id = raw_last_id if _SSE_STREAM_ID_RE.match(raw_last_id) else "$"
         max_events = request.args.get("max_events")
-        max_events_int = int(max_events) if (max_events and max_events.isdigit()) else None
+        max_events_int = None
+        if max_events is not None:
+            if not max_events.isdigit():
+                raise ValidationAppError("max_events must be an integer between 0 and 1000.")
+            max_events_int = int(max_events)
+            if max_events_int > 1000:
+                raise ValidationAppError("max_events cannot exceed 1000.")
 
         if not self._sse_slots.acquire(blocking=False):
             return self._json_response(
@@ -842,7 +853,14 @@ class RoadsideAssistWSGIApp:
                 status=exc.code or 500,
             )
         except Exception as exc:
-            logger.exception("Unhandled exception trace_id=%s err=%s", trace_id, exc)
+            if self.settings.environment == "production":
+                logger.error(
+                    "Unhandled exception trace_id=%s error_type=%s",
+                    trace_id,
+                    type(exc).__name__,
+                )
+            else:
+                logger.exception("Unhandled exception trace_id=%s err=%s", trace_id, exc)
             response = self._json_response(
                 {
                     "error": {

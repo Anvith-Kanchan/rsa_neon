@@ -340,7 +340,10 @@ class IntelligenceService:
                 )
                 mode = "llm_rag" if self.llm_provider.is_enabled() else "extractive_grounded"
             except Exception as exc:
-                logger.warning("LLM generation failed (%s); falling back to extractive mode.", exc)
+                logger.warning(
+                    "LLM generation failed (error_type=%s); falling back to extractive mode.",
+                    type(exc).__name__,
+                )
                 from app.infrastructure.llm.provider import NullLLMProvider
                 answer = NullLLMProvider().generate_grounded_answer(
                     question=payload.question,

@@ -165,6 +165,16 @@ class TestFullStackPostgresPgvectorRedis(unittest.TestCase):
         self.assertTrue(self.app._sse_slots.acquire(blocking=False))
         self.app._sse_slots.release()
 
+    def test_events_recent_and_sse_reject_malformed_or_excessive_limits(self) -> None:
+        for query in ("?limit=abc", "?limit=0", "?limit=51"):
+            response = self.client.get("/api/v1/events/recent" + query)
+            self.assertEqual(response.status_code, 400, query)
+        for query in ("?max_events=abc", "?max_events=-1", "?max_events=1001"):
+            response = self.client.get("/api/v1/events/stream" + query)
+            self.assertEqual(response.status_code, 400, query)
+        self.assertTrue(self.app._sse_slots.acquire(blocking=False))
+        self.app._sse_slots.release()
+
     def test_sse_slow_clients_hold_bounded_slots_and_disconnects_release_them(self) -> None:
         from werkzeug.wrappers import Request
 

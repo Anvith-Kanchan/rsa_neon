@@ -92,18 +92,18 @@ class EventConsumerWorker:
         except Exception as exc:
             deliveries = self.redis.get_delivery_count(message_id)
             logger.warning(
-                "Event processing failed event_id=%s msg_id=%s deliveries=%s/%s err=%s",
+                "Event processing failed event_id=%s msg_id=%s deliveries=%s/%s error_type=%s",
                 event_id,
                 message_id,
                 deliveries,
                 self.max_retries,
-                exc,
+                type(exc).__name__,
             )
             if deliveries >= self.max_retries:
                 self.redis.publish_dlq(
                     original_stream_id=message_id,
                     fields=fields,
-                    error_message=str(exc),
+                    error_message=f"{type(exc).__name__}: event processing failed",
                     attempts=deliveries,
                 )
                 self.redis.ack_event(message_id)
@@ -139,7 +139,10 @@ class EventConsumerWorker:
             try:
                 self.run_once(block_ms=1000, count=20)
             except Exception as exc:
-                logger.warning("EventConsumerWorker loop degraded (%s); retrying in 2s.", exc)
+                logger.warning(
+                    "EventConsumerWorker loop degraded (error_type=%s); retrying in 2s.",
+                    type(exc).__name__,
+                )
                 time.sleep(2.0)
         logger.info("EventConsumerWorker stopped cleanly.")
 
