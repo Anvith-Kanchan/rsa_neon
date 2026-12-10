@@ -15,7 +15,7 @@ Production Compose uses mounted Docker secrets via `NAME_FILE`. Do not commit cr
 - `rsa_api` is the API runtime login.
 - `rsa_outbox` / `rsa_outbox_runtime` can read and update only the transactional outbox.
 - `rsa_event_worker` / `rsa_event_worker_runtime` can read request/history source rows and write knowledge-index/event-receipt rows, but cannot mutate dispatch requests or publish outbox records.
-- PostgreSQL and Redis ports are not published. Redis disables the default ACL user and uses different least-privilege ACL users/URLs for API, outbox publisher and event worker.
+- PostgreSQL and Redis ports are not published. Redis disables the default ACL user and uses different least-privilege ACL users/URLs for API, outbox publisher and event worker. The outbox user is restricted to event-stream keys; the event worker is limited to stream keys and the request/partner cache keys it deletes. No pub/sub channel permissions are granted.
 - Only the API receives the API token registry. Migration and worker components declare their component type and do not receive API bearer-token hashes.
 
 ## Request and transport security

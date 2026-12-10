@@ -49,9 +49,9 @@ EXPIRY="$(date -u -d '+30 days' +%Y-%m-%dT%H:%M:%SZ)"
 put_secret api-tokens.json "{\"tokens\":[{\"token_id\":\"ci-prod-admin\",\"token_hash\":\"$ADMIN_HASH\",\"role\":\"admin\",\"subject\":\"ci-production-admin\",\"expires_at\":\"$EXPIRY\"}]}"
 cat > "$SECRET_DIR/redis-users.acl" <<EOF
 user default off
-user rsa_api on >$API_REDIS_PASSWORD ~rsa:* &rsa:* +ping +get +setex +del +incr +zremrangebyscore +zadd +zcard +expire +multi +exec +discard +xread +xrange +xrevrange +xinfo|stream +xlen +xpending +client|setinfo
-user rsa_outbox on >$OUTBOX_REDIS_PASSWORD ~rsa:* &rsa:* +ping +xadd +client|setinfo
-user rsa_event_worker on >$EVENT_WORKER_REDIS_PASSWORD ~rsa:* &rsa:* +ping +del +xgroup|create +xreadgroup +xautoclaim +xack +xpending +xadd +client|setinfo
+user rsa_api on >$API_REDIS_PASSWORD ~rsa:* +ping +get +setex +del +incr +zremrangebyscore +zadd +zcard +expire +multi +exec +discard +xread +xrange +xrevrange +xinfo|stream +xlen +xpending +client|setinfo
+user rsa_outbox on >$OUTBOX_REDIS_PASSWORD ~rsa:events:* +ping +xadd +client|setinfo
+user rsa_event_worker on >$EVENT_WORKER_REDIS_PASSWORD ~rsa:events:* ~rsa:cache:request:* ~rsa:cache:partners:list +ping +del +xgroup|create +xreadgroup +xautoclaim +xack +xpending +xadd +client|setinfo
 EOF
 chmod 600 "$SECRET_DIR/redis-users.acl"
 
