@@ -127,21 +127,25 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/rsa-secrets"
-          for name in postgres-bootstrap-password api-db-password worker-db-password migrator-db-password api-database-url migration-database-url worker-database-url redis-url api-tokens.json redis-users.acl redis-password; do
+          for name in postgres-bootstrap-password api-db-password outbox-db-password event-worker-db-password migrator-db-password api-database-url migration-database-url outbox-database-url event-worker-database-url api-redis-url outbox-redis-url event-worker-redis-url api-redis-password api-tokens.json redis-users.acl; do
             printf 'ci-placeholder\n' > "$RUNNER_TEMP/rsa-secrets/$name"
           done
           cat >> "$GITHUB_ENV" <<EOF
           RSA_POSTGRES_BOOTSTRAP_PASSWORD_FILE=$RUNNER_TEMP/rsa-secrets/postgres-bootstrap-password
           RSA_API_DB_PASSWORD_FILE=$RUNNER_TEMP/rsa-secrets/api-db-password
-          RSA_WORKER_DB_PASSWORD_FILE=$RUNNER_TEMP/rsa-secrets/worker-db-password
+          RSA_OUTBOX_DB_PASSWORD_FILE=$RUNNER_TEMP/rsa-secrets/outbox-db-password
+          RSA_EVENT_WORKER_DB_PASSWORD_FILE=$RUNNER_TEMP/rsa-secrets/event-worker-db-password
           RSA_MIGRATOR_DB_PASSWORD_FILE=$RUNNER_TEMP/rsa-secrets/migrator-db-password
           RSA_API_DATABASE_URL_FILE=$RUNNER_TEMP/rsa-secrets/api-database-url
           RSA_MIGRATION_DATABASE_URL_FILE=$RUNNER_TEMP/rsa-secrets/migration-database-url
-          RSA_WORKER_DATABASE_URL_FILE=$RUNNER_TEMP/rsa-secrets/worker-database-url
-          RSA_REDIS_URL_FILE=$RUNNER_TEMP/rsa-secrets/redis-url
+          RSA_OUTBOX_DATABASE_URL_FILE=$RUNNER_TEMP/rsa-secrets/outbox-database-url
+          RSA_EVENT_WORKER_DATABASE_URL_FILE=$RUNNER_TEMP/rsa-secrets/event-worker-database-url
+          RSA_API_REDIS_URL_FILE=$RUNNER_TEMP/rsa-secrets/api-redis-url
+          RSA_OUTBOX_REDIS_URL_FILE=$RUNNER_TEMP/rsa-secrets/outbox-redis-url
+          RSA_EVENT_WORKER_REDIS_URL_FILE=$RUNNER_TEMP/rsa-secrets/event-worker-redis-url
+          RSA_API_REDIS_PASSWORD_FILE=$RUNNER_TEMP/rsa-secrets/api-redis-password
           RSA_API_TOKENS_JSON_FILE=$RUNNER_TEMP/rsa-secrets/api-tokens.json
           RSA_REDIS_ACL_FILE=$RUNNER_TEMP/rsa-secrets/redis-users.acl
-          RSA_REDIS_PASSWORD_FILE=$RUNNER_TEMP/rsa-secrets/redis-password
           EOF
       - name: Validate merged production Compose configuration
         run: docker compose -f docker-compose.yml -f docker-compose.production.yml config -q
@@ -156,20 +160,25 @@ jobs:
           grep -q 'rsa_prod_pgdata' <<<"$config"
           grep -q 'rsa_prod_redisdata' <<<"$config"
           grep -q 'rsa_api' deploy/postgres/01-create-runtime-roles.sh
-          grep -q 'rsa_worker' deploy/postgres/01-create-runtime-roles.sh
+          grep -q 'rsa_outbox' deploy/postgres/01-create-runtime-roles.sh
+          grep -q 'rsa_event_worker' deploy/postgres/01-create-runtime-roles.sh
           grep -q 'rsa_migrator' deploy/postgres/01-create-runtime-roles.sh
           grep -q 'rsa_api_runtime' scripts/apply_runtime_db_grants.py
-          grep -q 'rsa_worker_runtime' scripts/apply_runtime_db_grants.py
-          grep -q 'GRANT SELECT, UPDATE ON event_outbox TO rsa_worker_runtime' scripts/apply_runtime_db_grants.py
-          grep -q 'GRANT SELECT, INSERT, UPDATE, DELETE ON knowledge_chunks TO rsa_api_runtime' scripts/apply_runtime_db_grants.py
-          ! grep -q 'GRANT INSERT, UPDATE, DELETE ON assistance_requests TO rsa_worker_runtime' scripts/apply_runtime_db_grants.py
+          grep -q 'rsa_outbox_runtime' scripts/apply_runtime_db_grants.py
+          grep -q 'rsa_event_worker_runtime' scripts/apply_runtime_db_grants.py
+          grep -q 'GRANT SELECT, UPDATE ON event_outbox TO rsa_outbox_runtime' scripts/apply_runtime_db_grants.py
+          grep -q 'GRANT SELECT, INSERT, UPDATE, DELETE ON knowledge_chunks TO rsa_event_worker_runtime' scripts/apply_runtime_db_grants.py
+          ! grep -q 'GRANT INSERT, UPDATE, DELETE ON assistance_requests TO rsa_event_worker_runtime' scripts/apply_runtime_db_grants.py
+          ! grep -q 'GRANT SELECT ON assistance_requests TO rsa_outbox_runtime' scripts/apply_runtime_db_grants.py
           ! grep -q 'GRANT ALL PRIVILEGES ON ALL TABLES' scripts/apply_runtime_db_grants.py
           grep -q 'python scripts/apply_runtime_db_grants.py' docker-compose.production.yml
           grep -q 'REVOKE CONNECT, TEMP ON DATABASE rsa_neon FROM PUBLIC' deploy/postgres/01-create-runtime-roles.sh
           grep -q 'REVOKE ALL ON SCHEMA public FROM PUBLIC' deploy/postgres/01-create-runtime-roles.sh
           grep -q 'user default off' docs/PRODUCTION_DEPLOYMENT.md
-          grep -Fq 'user rsa_app on >REPLACE_WITH_RANDOM_REDIS_PASSWORD ~rsa:* &rsa:*' docs/PRODUCTION_DEPLOYMENT.md
-          ! grep -Fq 'user rsa_app on >REPLACE_WITH_RANDOM_REDIS_PASSWORD ~*' docs/PRODUCTION_DEPLOYMENT.md
+          grep -Fq 'user rsa_api on >REPLACE_WITH_API_REDIS_PASSWORD ~rsa:* &rsa:*' docs/PRODUCTION_DEPLOYMENT.md
+          grep -Fq 'user rsa_outbox on >REPLACE_WITH_OUTBOX_REDIS_PASSWORD ~rsa:* &rsa:*' docs/PRODUCTION_DEPLOYMENT.md
+          grep -Fq 'user rsa_event_worker on >REPLACE_WITH_EVENT_WORKER_REDIS_PASSWORD ~rsa:* &rsa:*' docs/PRODUCTION_DEPLOYMENT.md
+          ! grep -Fq 'user default on' docs/PRODUCTION_DEPLOYMENT.md
           grep -Fq '+xgroup|create' docs/PRODUCTION_DEPLOYMENT.md
           grep -Fq '+client|setinfo' docs/PRODUCTION_DEPLOYMENT.md
 
