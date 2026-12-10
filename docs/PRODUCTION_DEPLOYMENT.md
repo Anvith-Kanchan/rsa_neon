@@ -4,7 +4,7 @@ Requires Docker Compose v2.24+, a separate TLS reverse proxy/WAF and protected s
 
 Create a protected folder such as `C:\\rsa-secrets`. Generate independent random passwords (at least 32 random bytes) for Postgres bootstrap, migrator, API, worker and Redis; URL-encode connection-string passwords.
 
-Create secret files for the bootstrap/migrator/API/outbox/event-worker database passwords; migration/API/outbox/event-worker PostgreSQL URLs; three independent Redis URLs and passwords; Redis ACL; and hash-only API token JSON. Only the API receives the token registry. Use separate logins in each database URL. Generate the API token registry with `python scripts/generate_api_tokens.py`.
+Create secret files for the bootstrap/migrator/API/outbox/event-worker database passwords; migration/API/outbox/event-worker PostgreSQL URLs; three independent Redis URLs and passwords; Redis ACL; and hash-only API token JSON. Only the API receives the token registry. Keep the host secret directory accessible only to the deployment administrator/root account, but ensure each mounted secret file is readable inside its target container: local-file Compose secrets are bind-mounted and preserve source file permissions. On Linux, a root-owned 0700 parent directory with 0444 files is a practical pattern; on Windows, apply a restrictive NTFS ACL to the parent and grant Docker Desktop access. Never place these files in the repository or a shared directory. Use separate logins in each database URL. Generate the API token registry with `python scripts/generate_api_tokens.py`.
 
 Example Redis ACL file (use different random passwords and Redis URLs for each component):
 ```text

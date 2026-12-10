@@ -29,7 +29,7 @@ trap cleanup EXIT
 
 put_secret() {
   printf '%s' "$2" > "$SECRET_DIR/$1"
-  chmod 600 "$SECRET_DIR/$1"
+  chmod 444 "$SECRET_DIR/$1"
 }
 put_secret postgres-bootstrap-password "$BOOTSTRAP_PASSWORD"
 put_secret api-db-password "$API_DB_PASSWORD"
@@ -53,7 +53,7 @@ user rsa_api on >$API_REDIS_PASSWORD ~rsa:* +ping +get +setex +del +incr +zremra
 user rsa_outbox on >$OUTBOX_REDIS_PASSWORD ~rsa:events:* +ping +xadd +client|setinfo
 user rsa_event_worker on >$EVENT_WORKER_REDIS_PASSWORD ~rsa:events:* ~rsa:cache:request:* ~rsa:cache:partners:list +ping +del +xgroup|create +xreadgroup +xautoclaim +xack +xpending +xadd +client|setinfo
 EOF
-chmod 600 "$SECRET_DIR/redis-users.acl"
+chmod 444 "$SECRET_DIR/redis-users.acl"
 
 cat > "$ENV_FILE" <<EOF
 REQUIREMENTS_FILE=requirements-ci.txt
