@@ -38,13 +38,19 @@ class AssistRepository:
         return dict(row) if row else None
 
     def lock_partner_for_update(self, conn: Connection, partner_id: str) -> dict[str, Any] | None:
+        # A transaction-scoped advisory lock serializes assignments for this partner
+        # without granting the API UPDATE privilege on service_partners. Hash
+        # collisions only serialize unrelated partners; they cannot weaken capacity safety.
+        conn.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:partner_id, 0))"),
+            {"partner_id": partner_id},
+        )
         row = conn.execute(
             text(
                 """
                 SELECT partner_id, name, contact_phone, status, capacity, created_at
                 FROM service_partners
                 WHERE partner_id = :partner_id
-                FOR UPDATE
                 """
             ),
             {"partner_id": partner_id},

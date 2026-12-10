@@ -12,7 +12,7 @@ This branch adds an enforceable production profile; it does not certify a deploy
 ## Separation and secrets
 Production Compose uses mounted Docker secrets via `NAME_FILE`. Do not commit credentials or bake them into images.
 - `rsa_migrator` owns schema objects and runs Alembic.
-- `rsa_api` is the API runtime login.
+- `rsa_api` is the API runtime login. Partner assignment is serialized with transaction-scoped PostgreSQL advisory locks, so the API does not need `UPDATE` permission on `service_partners`.
 - `rsa_outbox` / `rsa_outbox_runtime` can read and update only the transactional outbox.
 - `rsa_event_worker` / `rsa_event_worker_runtime` can read request/history source rows and write knowledge-index/event-receipt rows, but cannot mutate dispatch requests or publish outbox records.
 - PostgreSQL and Redis ports are not published. Redis disables the default ACL user and uses different least-privilege ACL users/URLs for API, outbox publisher and event worker. The outbox user is restricted to event-stream keys; the event worker is limited to stream keys and the request/partner cache keys it deletes. No pub/sub channel permissions are granted.
